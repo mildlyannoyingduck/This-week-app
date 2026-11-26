@@ -15,6 +15,38 @@ export function getTodayISO(now: Date = new Date()): string {
   return toISODate(now);
 }
 
+export function parseISODateLocal(dateISO: string): Date {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function addDaysISO(baseISO: string, days: number): string {
+  const d = parseISODateLocal(baseISO);
+  d.setDate(d.getDate() + days);
+  return toISODate(d);
+}
+
+export function diffDaysISO(fromISO: string, toISO: string): number {
+  const a = parseISODateLocal(fromISO).getTime();
+  const b = parseISODateLocal(toISO).getTime();
+  return Math.round((b - a) / 86400000);
+}
+
+export function formatShortDateISO(dateISO: string): string {
+  const d = parseISODateLocal(dateISO);
+  return `${MONTHS_SHORT[d.getMonth()]} ${d.getDate()}`;
+}
+
+export function formatDeadlineRelative(deadlineISO?: string, todayISO: string = getTodayISO()): string | null {
+  if (!deadlineISO) return null;
+  const diff = diffDaysISO(todayISO, deadlineISO);
+  if (diff < 0) return `Overdue (${formatShortDateISO(deadlineISO)})`;
+  if (diff === 0) return 'Due Today';
+  if (diff === 1) return 'Due Tomorrow';
+  if (diff <= 6) return `Due in ${diff}d (${formatShortDateISO(deadlineISO)})`;
+  return `Due ${formatShortDateISO(deadlineISO)}`;
+}
+
 export function getDayOfWeek(date: Date = new Date()): DayOfWeek {
   return JS_DAY_TO_DOW[date.getDay()];
 }
@@ -31,31 +63,63 @@ export function getMondayOfWeek(date: Date = new Date()): Date {
   return copy;
 }
 
+export function getMondayISOForDate(dateISO: string): string {
+  return toISODate(getMondayOfWeek(parseISODateLocal(dateISO)));
+}
+
+export function addWeeksISO(mondayISO: string, weeks: number): string {
+  return addDaysISO(mondayISO, weeks * 7);
+}
+
 export interface WeekDayInfo {
   day: DayOfWeek;
   dateISO: string;
   dateNum: string;
+  shortDate: string;
   fullLabel: string;
   isToday: boolean;
 }
 
-export function getCurrentWeekDays(now: Date = new Date()): WeekDayInfo[] {
-  const monday = getMondayOfWeek(now);
+export function getWeekDaysFromMondayISO(
+  mondayISO: string,
+  now: Date = new Date(),
+): WeekDayInfo[] {
+  const monday = parseISODateLocal(mondayISO);
   const todayISO = toISODate(now);
   const order: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   return order.map((day, idx) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + idx);
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
     const iso = toISODate(d);
     return {
       day,
       dateISO: iso,
       dateNum: String(d.getDate()),
+      shortDate: `${MONTHS_SHORT[d.getMonth()]} ${d.getDate()}`,
       fullLabel: formatFullDateLabel(d),
       isToday: iso === todayISO,
     };
   });
+}
+
+export function getWeekDaysForOffset(
+  weekOffset: number = 0,
+  now: Date = new Date(),
+): WeekDayInfo[] {
+  const currentMonday = toISODate(getMondayOfWeek(now));
+  const targetMonday = addWeeksISO(currentMonday, weekOffset);
+  return getWeekDaysFromMondayISO(targetMonday, now);
+}
+
+export function getCurrentWeekDays(now: Date = new Date()): WeekDayInfo[] {
+  return getWeekDaysForOffset(0, now);
+}
+
+export function formatWeekOffsetLabel(weekOffset: number): string {
+  if (weekOffset === 0) return 'This Week';
+  if (weekOffset === 1) return 'Next Week (+1w)';
+  if (weekOffset === -1) return 'Last Week (-1w)';
+  return weekOffset > 0 ? `+${weekOffset} Weeks` : `${weekOffset} Weeks`;
 }
 
 export function formatWeekRange(weekStartISO: string): string {

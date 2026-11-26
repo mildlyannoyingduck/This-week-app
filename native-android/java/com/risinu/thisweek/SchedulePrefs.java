@@ -22,6 +22,7 @@ public final class SchedulePrefs {
     private static final String KEY_MANUAL_LOCK_UNTIL = "manual_lock_until_ms";
     private static final String KEY_ALLOWLIST_JSON = "allowlist_json";
     private static final String KEY_NOTIFIED_SET = "notified_slot_keys";
+    private static final String KEY_USER_VAULT_JSON = "user_vault_json";
 
     public static final class ActiveLockState {
         public final boolean active;
@@ -49,6 +50,17 @@ public final class SchedulePrefs {
                 .putLong(KEY_MANUAL_LOCK_UNTIL, manualLockUntilMs)
                 .putString(KEY_ALLOWLIST_JSON, allowlist != null ? allowlist.toString() : "[]")
                 .apply();
+    }
+
+    public static void saveVaultJson(Context context, String vaultJson) {
+        if (TextUtils.isEmpty(vaultJson)) return;
+        prefs(context).edit()
+                .putString(KEY_USER_VAULT_JSON, vaultJson)
+                .apply();
+    }
+
+    public static String getVaultJson(Context context) {
+        return prefs(context).getString(KEY_USER_VAULT_JSON, "");
     }
 
     public static String getSlotsJson(Context context) {

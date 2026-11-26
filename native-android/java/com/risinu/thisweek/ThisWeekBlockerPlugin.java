@@ -2,13 +2,22 @@ package com.risinu.thisweek;
 
 import android.Manifest;
 import android.app.AppOpsManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -126,6 +135,99 @@ public class ThisWeekBlockerPlugin extends Plugin {
         String body = call.getString("body", "Study reminder");
         SlotReminderReceiver.postHeadsUpNotification(ctx, title, body);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void saveVaultSnapshot(PluginCall call) {
+        Context ctx = getContext();
+        String vaultJson = call.getString("vaultJson", "");
+        if (vaultJson != null && !vaultJson.isEmpty()) {
+            SchedulePrefs.saveVaultJson(ctx, vaultJson);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void loadVaultSnapshot(PluginCall call) {
+        Context ctx = getContext();
+        JSObject ret = new JSObject();
+        ret.put("vaultJson", SchedulePrefs.getVaultJson(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void exportBackupFile(PluginCall call) {
+        Context ctx = getContext();
+        String fileName = call.getString("fileName", "ThisWeek-Backup.json");
+        String vaultJson = call.getString("vaultJson", "");
+        JSObject ret = new JSObject();
+        if (vaultJson == null || vaultJson.isEmpty()) {
+            ret.put("ok", false);
+            ret.put("error", "Empty backup data");
+            call.resolve(ret);
+            return;
+        }
+        try {
+            byte[] bytes = vaultJson.getBytes(StandardCharsets.UTF_8);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = ctx.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ThisWeek");
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream os = resolver.openOutputStream(uri)) {
+                        if (os != null) {
+                            os.write(bytes);
+                            os.flush();
+                        }
+                    }
+                    ret.put("ok", true);
+                    ret.put("savedPath", "Downloads/ThisWeek/" + fileName);
+                    call.resolve(ret);
+                    return;
+                }
+            }
+            File dir = new File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "ThisWeek"
+            );
+            if (!dir.exists()) dir.mkdirs();
+            File outFile = new File(dir, fileName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(bytes);
+                fos.flush();
+            }
+            ret.put("ok", true);
+            ret.put("savedPath", outFile.getAbsolutePath());
+            call.resolve(ret);
+        } catch (Exception e) {
+            ret.put("ok", false);
+            ret.put("error", e.getMessage() != null ? e.getMessage() : "Could not write to Downloads");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void shareBackupFile(PluginCall call) {
+        Context ctx = getContext();
+        String fileName = call.getString("fileName", "ThisWeek-Backup.json");
+        String vaultJson = call.getString("vaultJson", "");
+        JSObject ret = new JSObject();
+        try {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+            sendIntent.putExtra(Intent.EXTRA_TEXT, vaultJson);
+            Intent chooser = Intent.createChooser(sendIntent, "Save or Share " + fileName);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(chooser);
+            ret.put("ok", true);
+        } catch (Exception e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
     }
 
     public static boolean hasUsageStatsPermission(Context ctx) {

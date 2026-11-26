@@ -1,9 +1,11 @@
 import { Check, Clock, Lock, RefreshCw, X } from 'lucide-react';
-import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { DAYS_ORDER, SUBJECT_META } from '../data/previewData';
 import {
   DayOfWeek,
+  FridayAnchor,
+  FridayWeekMode,
+  FridayWeekOverrides,
   RevisionStage,
   SlotSuggestion,
   TimetableSlot,
@@ -11,13 +13,16 @@ import {
 import { haptics } from '../utils/haptics';
 import { minutesToHHMM, suggestThreeStepRevisionLoop } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, toMinutes } from '../utils/timeUtils';
-import { CrystalSheet, FLUID_SPRING } from './FluidControls';
+import { CrystalSheet } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
 interface ReviseLoopSheetProps {
   open: boolean;
   classSlot: TimetableSlot | null;
   allSlots: TimetableSlot[];
+  fridayWeekMode?: FridayWeekMode;
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
   onApproveLoop: (
     classSlot: TimetableSlot,
     stages: Record<RevisionStage, SlotSuggestion>,
@@ -49,6 +54,9 @@ export function ReviseLoopSheet({
   open,
   classSlot,
   allSlots,
+  fridayWeekMode = 'bio-week',
+  fridayAnchor,
+  fridayOverrides,
   onApproveLoop,
   onClose,
 }: ReviseLoopSheetProps) {
@@ -57,7 +65,6 @@ export function ReviseLoopSheet({
   const [r3Mins, setR3Mins] = useState(30);
   const [drafts, setDrafts] = useState<Record<RevisionStage, SlotSuggestion> | null>(null);
   const [clockStage, setClockStage] = useState<RevisionStage | null>(null);
-  const [spinCount, setSpinCount] = useState(0);
 
   const recompute = (
     slot: TimetableSlot,
@@ -72,6 +79,9 @@ export function ReviseLoopSheet({
       r2Mins: d2,
       r3Mins: d3,
       autoBlockDefault: slot.autoBlock,
+      fridayWeekMode,
+      fridayAnchor,
+      fridayOverrides,
     });
     setDrafts(generated);
   };
@@ -144,47 +154,35 @@ export function ReviseLoopSheet({
               </div>
 
               <div className="flex items-center gap-1.5">
-                <motion.button
+                <button
                   type="button"
-                  whileTap={{ scale: 0.88 }}
                   onClick={() => {
                     haptics.tap();
-                    setSpinCount((c) => c + 1);
                     recompute(classSlot, r1Mins, r2Mins, r3Mins);
                   }}
                   aria-label="Regenerate suggestions"
-                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] dark:text-white"
+                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
                 >
-                  <motion.span
-                    animate={{ rotate: spinCount * 360 }}
-                    transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                    className="flex items-center justify-center"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                  </motion.span>
-                </motion.button>
-                <motion.button
+                  <RefreshCw className="h-4 w-4" />
+                </button>
+                <button
                   type="button"
-                  whileTap={{ scale: 0.88 }}
                   onClick={onClose}
                   aria-label="Close revise loop sheet"
-                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] dark:text-white"
+                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
                 >
                   <X className="h-4 w-4" />
-                </motion.button>
+                </button>
               </div>
             </div>
 
             <div className="mt-4 space-y-3">
-              {(['r1', 'r2', 'r3'] as RevisionStage[]).map((stage, idx) => {
+              {(['r1', 'r2', 'r3'] as RevisionStage[]).map((stage) => {
                 const info = STAGE_META[stage];
                 const item = drafts[stage];
                 return (
-                  <motion.div
+                  <div
                     key={stage}
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: idx * 0.04, ...FLUID_SPRING }}
                     className="ios-glass-control rounded-[26px] p-4"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -202,14 +200,13 @@ export function ReviseLoopSheet({
                         </p>
                       </div>
 
-                      <motion.button
+                      <button
                         type="button"
-                        whileTap={{ scale: 0.9 }}
                         onClick={() => {
                           haptics.tick();
                           updateStageField(stage, 'autoBlock', !item.autoBlock);
                         }}
-                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 active:scale-95 ${
                           item.autoBlock
                             ? 'bg-emerald-500/22 text-emerald-800 dark:text-emerald-200'
                             : 'bg-blue-500/12 text-[#0B234A]/70 dark:text-sky-200/75'
@@ -217,7 +214,7 @@ export function ReviseLoopSheet({
                       >
                         <Lock className="h-3 w-3" />
                         <span>{item.autoBlock ? 'Lock' : 'Open'}</span>
-                      </motion.button>
+                      </button>
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -240,20 +237,19 @@ export function ReviseLoopSheet({
                         ))}
                       </select>
 
-                      <motion.button
+                      <button
                         type="button"
-                        whileTap={{ scale: 0.97 }}
                         onClick={() => {
                           haptics.tap();
                           setClockStage(stage);
                         }}
-                        className="ios-glass-control tabular-nums inline-flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-full px-3.5 text-xs font-semibold"
+                        className="ios-glass-control tabular-nums inline-flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-full px-3.5 text-xs font-semibold transition-transform duration-100 active:scale-[0.98]"
                       >
                         <span>
                           {formatTime12h(item.startTime)} – {formatTime12h(item.endTime)}
                         </span>
                         <Clock className="h-3.5 w-3.5 text-blue-600 dark:text-sky-300" />
-                      </motion.button>
+                      </button>
                     </div>
 
                     <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -267,78 +263,70 @@ export function ReviseLoopSheet({
                             key={mins}
                             type="button"
                             onClick={() => updateStageDuration(stage, mins)}
-                            className={`relative tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            className={`tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 active:scale-95 ${
                               active
-                                ? 'text-white'
+                                ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                                 : 'bg-blue-500/12 text-[#0B234A]/80 dark:text-sky-100/85'
                             }`}
                           >
-                            {active && (
-                              <motion.span
-                                layoutId={`reviseStageDur-${stage}`}
-                                transition={FLUID_SPRING}
-                                className="absolute inset-0 rounded-full bg-blue-600 shadow-sm dark:bg-blue-500"
-                              />
-                            )}
-                            <span className="relative z-10">{formatDuration(mins)}</span>
+                            {formatDuration(mins)}
                           </button>
                         );
                       })}
                     </div>
-                  </motion.div>
+                  </div>
                 );
               })}
             </div>
 
             <div className="mt-5 flex items-center gap-2.5">
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.94 }}
                 onClick={onClose}
-                className="ios-glass-control min-h-[48px] rounded-full px-5 text-xs font-semibold"
+                className="ios-glass-control min-h-[48px] rounded-full px-5 text-xs font-semibold transition-transform duration-100 active:scale-95"
               >
                 Skip
-              </motion.button>
-              <motion.button
+              </button>
+              <button
                 type="button"
-                whileTap={{ scale: 0.96 }}
                 onClick={() => {
                   haptics.success();
                   onApproveLoop(classSlot, drafts);
                 }}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500"
+                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
               >
                 <Check className="h-4 w-4" />
                 <span>Approve All 3 &amp; Add</span>
-              </motion.button>
+              </button>
             </div>
           </>
         )}
       </CrystalSheet>
 
-      <GlassTimePicker
-        open={clockStage !== null}
-        label={clockStage ? `${STAGE_META[clockStage].badge} Start Time` : 'Start Time'}
-        value={clockStage && drafts ? drafts[clockStage].startTime : '16:00'}
-        onChange={(newStart) => {
-          if (!clockStage) return;
-          const dur = drafts?.[clockStage].durationMins ?? 30;
-          const startMin = toMinutes(newStart);
-          const nextEnd = minutesToHHMM(Math.min(1440, startMin + dur));
-          setDrafts((prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              [clockStage]: {
-                ...prev[clockStage],
-                startTime: newStart,
-                endTime: nextEnd,
-              },
-            };
-          });
-        }}
-        onClose={() => setClockStage(null)}
-      />
+      {clockStage !== null && (
+        <GlassTimePicker
+          open
+          label={`${STAGE_META[clockStage].badge} Start Time`}
+          value={drafts ? drafts[clockStage].startTime : '16:00'}
+          onChange={(newStart) => {
+            const dur = drafts?.[clockStage].durationMins ?? 30;
+            const startMin = toMinutes(newStart);
+            const nextEnd = minutesToHHMM(Math.min(1440, startMin + dur));
+            setDrafts((prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                [clockStage]: {
+                  ...prev[clockStage],
+                  startTime: newStart,
+                  endTime: nextEnd,
+                },
+              };
+            });
+          }}
+          onClose={() => setClockStage(null)}
+        />
+      )}
     </>
   );
 }

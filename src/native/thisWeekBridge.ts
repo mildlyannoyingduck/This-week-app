@@ -14,6 +14,16 @@ interface ThisWeekBlockerPlugin {
     title: string;
     body: string;
   }): Promise<void>;
+  saveVaultSnapshot?(options: { vaultJson: string }): Promise<void>;
+  loadVaultSnapshot?(): Promise<{ vaultJson: string }>;
+  exportBackupFile?(options: {
+    fileName: string;
+    vaultJson: string;
+  }): Promise<{ ok: boolean; savedPath?: string; error?: string }>;
+  shareBackupFile?(options: {
+    fileName: string;
+    vaultJson: string;
+  }): Promise<{ ok: boolean }>;
 }
 
 interface CapacitorWindow extends Window {
@@ -138,4 +148,63 @@ export async function sendNativeNotification(
       // Ignore
     }
   }
+}
+
+export async function syncNativeVaultSnapshot(vaultJson: string): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin?.saveVaultSnapshot || !vaultJson) return;
+  try {
+    await plugin.saveVaultSnapshot({ vaultJson });
+  } catch {
+    // Non-fatal in web preview or older native binary
+  }
+}
+
+export async function fetchNativeVaultSnapshot(): Promise<string | null> {
+  const plugin = getPlugin();
+  if (!plugin?.loadVaultSnapshot) return null;
+  try {
+    const res = await plugin.loadVaultSnapshot();
+    const raw = res?.vaultJson;
+    return typeof raw === 'string' && raw.trim().length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function exportNativeBackupFile(
+  fileName: string,
+  vaultJson: string,
+): Promise<{ ok: boolean; savedPath?: string; error?: string } | null> {
+  const plugin = getPlugin();
+  if (!plugin?.exportBackupFile) return null;
+  try {
+    return await plugin.exportBackupFile({ fileName, vaultJson });
+  } catch {
+    return null;
+  }
+}
+
+export async function shareNativeBackup(
+  fileName: string,
+  vaultJson: string,
+): Promise<boolean> {
+  const plugin = getPlugin();
+  if (plugin?.shareBackupFile) {
+    try {
+      const res = await plugin.shareBackupFile({ fileName, vaultJson });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: fileName, text: vaultJson });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }

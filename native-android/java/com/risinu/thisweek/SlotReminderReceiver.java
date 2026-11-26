@@ -25,9 +25,11 @@ public class SlotReminderReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        String kind = intent.getStringExtra("kind");
         String title = intent.getStringExtra("title");
         String subtitle = intent.getStringExtra("subtitle");
         String startTime = intent.getStringExtra("startTime");
+        String endTime = intent.getStringExtra("endTime");
         String notifyKey = intent.getStringExtra("notifyKey");
 
         if (title != null && !title.isEmpty()) {
@@ -35,14 +37,19 @@ public class SlotReminderReceiver extends BroadcastReceiver {
                 if (notifyKey != null) {
                     SchedulePrefs.markNotified(context, notifyKey);
                 }
-                String body = (subtitle == null || subtitle.isEmpty())
-                        ? ("Starts at " + (startTime != null ? startTime : ""))
-                        : (subtitle + " · Starts at " + (startTime != null ? startTime : ""));
-                postHeadsUpNotification(context, "Starting in 10 min: " + title, body);
+                if ("end".equals(kind)) {
+                    String body = "Ended at " + (endTime != null ? endTime : "")
+                            + " · Open This Week to claim XP or rescue if missed.";
+                    postHeadsUpNotification(context, "Did you finish? · " + title, body);
+                } else {
+                    String body = (subtitle == null || subtitle.isEmpty())
+                            ? ("Starts at " + (startTime != null ? startTime : ""))
+                            : (subtitle + " · Starts at " + (startTime != null ? startTime : ""));
+                    postHeadsUpNotification(context, "Starting in 10 min: " + title, body);
+                }
             }
         }
 
-        // Reschedule next week's alarms & ensure blocker service runs if an autoBlock slot starts soon
         scheduleAll(context);
         if (SchedulePrefs.hasAnyAutoBlockSlots(context)) {
             BlockerForegroundService.startOrUpdate(context);
@@ -59,7 +66,7 @@ public class SlotReminderReceiver extends BroadcastReceiver {
                     "Class & Study Reminders",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("General heads-up alerts 10 minutes before each scheduled timetable slot");
+            channel.setDescription("Heads-up alerts 10 minutes before slots and right when sessions end");
             channel.enableVibration(true);
             channel.enableLights(true);
             channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -82,7 +89,7 @@ public class SlotReminderReceiver extends BroadcastReceiver {
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
@@ -111,7 +118,9 @@ public class SlotReminderReceiver extends BroadcastReceiver {
 
                 String slotId = slot.optString("id", String.valueOf(i));
                 String startTime = slot.optString("startTime", "");
+                String endTime = slot.optString("endTime", "");
                 int startMin = SchedulePrefs.toMinutes(startTime);
+                int endMin = "00:00".equals(endTime) && startMin > 0 ? 1440 : SchedulePrefs.toMinutes(endTime);
                 int minsUntil = startMin - currentMin;
                 String notifyKey = todayISO + ":" + slotId;
 
@@ -125,8 +134,60 @@ public class SlotReminderReceiver extends BroadcastReceiver {
                             : (subtitle + " · Starts at " + timeLabel);
                     postHeadsUpNotification(ctx, "Starting in " + minsUntil + " min: " + title, body);
                 }
+
+                String endNotifyKey = todayISO + "::end::" + slotId;
+                int minsSinceEnd = currentMin - endMin;
+                if (minsSinceEnd >= 0 && minsSinceEnd <= 5 && !SchedulePrefs.wasNotified(ctx, endNotifyKey)) {
+                    SchedulePrefs.markNotified(ctx, endNotifyKey);
+                    String title = slot.optString("title", "Study Slot");
+                    String endLabel = SchedulePrefs.formatTime12h(endTime);
+                    postHeadsUpNotification(
+                            ctx,
+                            "Did you finish? · " + title,
+                            "Ended at " + endLabel + " · Tap to claim XP or rescue if missed."
+                    );
+                }
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private static void scheduleSingleAlarm(
+            Context ctx,
+            AlarmManager am,
+            int requestCode,
+            long triggerMs,
+            String kind,
+            String title,
+            String subtitle,
+            String startLabel,
+            String endLabel,
+            String notifyKey
+    ) {
+        Intent alarmIntent = new Intent(ctx, SlotReminderReceiver.class);
+        alarmIntent.putExtra("kind", kind);
+        alarmIntent.putExtra("title", title);
+        alarmIntent.putExtra("subtitle", subtitle);
+        alarmIntent.putExtra("startTime", startLabel);
+        alarmIntent.putExtra("endTime", endLabel);
+        alarmIntent.putExtra("notifyKey", notifyKey);
+
+        PendingIntent pi = PendingIntent.getBroadcast(
+                ctx,
+                requestCode,
+                alarmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        boolean canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            }
+        } else {
+            am.setExact(AlarmManager.RTC_WAKEUP, triggerMs, pi);
         }
     }
 
@@ -134,18 +195,19 @@ public class SlotReminderReceiver extends BroadcastReceiver {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        // Cancel existing scheduled alarms
         for (int i = 0; i < MAX_ALARM_SLOTS; i++) {
-            Intent cancelIntent = new Intent(ctx, SlotReminderReceiver.class);
-            PendingIntent pi = PendingIntent.getBroadcast(
-                    ctx,
-                    5000 + i,
-                    cancelIntent,
-                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
-            );
-            if (pi != null) {
-                am.cancel(pi);
-                pi.cancel();
+            for (int base : new int[]{5000, 6000}) {
+                Intent cancelIntent = new Intent(ctx, SlotReminderReceiver.class);
+                PendingIntent pi = PendingIntent.getBroadcast(
+                        ctx,
+                        base + i,
+                        cancelIntent,
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+                );
+                if (pi != null) {
+                    am.cancel(pi);
+                    pi.cancel();
+                }
             }
         }
 
@@ -161,58 +223,87 @@ public class SlotReminderReceiver extends BroadcastReceiver {
                 String slotId = slot.optString("id", String.valueOf(i));
                 String day = slot.optString("day", "Mon");
                 String startTime = slot.optString("startTime", "08:00");
+                String endTime = slot.optString("endTime", "09:00");
+                String title = slot.optString("title", "Study Slot");
+                String subtitle = slot.optString("subtitle", "");
                 int startMin = SchedulePrefs.toMinutes(startTime);
+                int endMin = "00:00".equals(endTime) && startMin > 0 ? 1440 : SchedulePrefs.toMinutes(endTime);
+
+                // 1. Pre-start 10-minute reminder
                 int reminderMin = startMin - 10;
-
-                Calendar trigger = Calendar.getInstance();
-                trigger.setTimeInMillis(now);
-                trigger.set(Calendar.DAY_OF_WEEK, SchedulePrefs.dayStringToCalendarDay(day));
-
+                Calendar startCal = Calendar.getInstance();
+                startCal.setTimeInMillis(now);
+                startCal.set(Calendar.DAY_OF_WEEK, SchedulePrefs.dayStringToCalendarDay(day));
                 if (reminderMin < 0) {
-                    trigger.add(Calendar.DAY_OF_YEAR, -1);
+                    startCal.add(Calendar.DAY_OF_YEAR, -1);
                     reminderMin += 1440;
                 }
-
-                trigger.set(Calendar.HOUR_OF_DAY, reminderMin / 60);
-                trigger.set(Calendar.MINUTE, reminderMin % 60);
-                trigger.set(Calendar.SECOND, 0);
-                trigger.set(Calendar.MILLISECOND, 0);
-
-                if (trigger.getTimeInMillis() <= now) {
-                    trigger.add(Calendar.DAY_OF_YEAR, 7);
+                startCal.set(Calendar.HOUR_OF_DAY, reminderMin / 60);
+                startCal.set(Calendar.MINUTE, reminderMin % 60);
+                startCal.set(Calendar.SECOND, 0);
+                startCal.set(Calendar.MILLISECOND, 0);
+                if (startCal.getTimeInMillis() <= now) {
+                    startCal.add(Calendar.DAY_OF_YEAR, 7);
                 }
 
-                String todayISO = String.format(
+                String startISO = String.format(
                         Locale.US,
                         "%04d-%02d-%02d",
-                        trigger.get(Calendar.YEAR),
-                        trigger.get(Calendar.MONTH) + 1,
-                        trigger.get(Calendar.DAY_OF_MONTH)
+                        startCal.get(Calendar.YEAR),
+                        startCal.get(Calendar.MONTH) + 1,
+                        startCal.get(Calendar.DAY_OF_MONTH)
                 );
 
-                Intent alarmIntent = new Intent(ctx, SlotReminderReceiver.class);
-                alarmIntent.putExtra("title", slot.optString("title", "Study Slot"));
-                alarmIntent.putExtra("subtitle", slot.optString("subtitle", ""));
-                alarmIntent.putExtra("startTime", SchedulePrefs.formatTime12h(startTime));
-                alarmIntent.putExtra("notifyKey", todayISO + ":" + slotId);
-
-                PendingIntent pi = PendingIntent.getBroadcast(
+                scheduleSingleAlarm(
                         ctx,
+                        am,
                         5000 + i,
-                        alarmIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        startCal.getTimeInMillis(),
+                        "start",
+                        title,
+                        subtitle,
+                        SchedulePrefs.formatTime12h(startTime),
+                        SchedulePrefs.formatTime12h(endTime),
+                        startISO + ":" + slotId
                 );
 
-                boolean canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    if (canExact) {
-                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.getTimeInMillis(), pi);
-                    } else {
-                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger.getTimeInMillis(), pi);
-                    }
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, trigger.getTimeInMillis(), pi);
+                // 2. Exact end-of-slot check-in alarm
+                Calendar endCal = Calendar.getInstance();
+                endCal.setTimeInMillis(now);
+                endCal.set(Calendar.DAY_OF_WEEK, SchedulePrefs.dayStringToCalendarDay(day));
+                int resolvedEndMin = endMin;
+                if (resolvedEndMin >= 1440) {
+                    endCal.add(Calendar.DAY_OF_YEAR, 1);
+                    resolvedEndMin -= 1440;
                 }
+                endCal.set(Calendar.HOUR_OF_DAY, resolvedEndMin / 60);
+                endCal.set(Calendar.MINUTE, resolvedEndMin % 60);
+                endCal.set(Calendar.SECOND, 0);
+                endCal.set(Calendar.MILLISECOND, 0);
+                if (endCal.getTimeInMillis() <= now) {
+                    endCal.add(Calendar.DAY_OF_YEAR, 7);
+                }
+
+                String endISO = String.format(
+                        Locale.US,
+                        "%04d-%02d-%02d",
+                        endCal.get(Calendar.YEAR),
+                        endCal.get(Calendar.MONTH) + 1,
+                        endCal.get(Calendar.DAY_OF_MONTH)
+                );
+
+                scheduleSingleAlarm(
+                        ctx,
+                        am,
+                        6000 + i,
+                        endCal.getTimeInMillis(),
+                        "end",
+                        title,
+                        subtitle,
+                        SchedulePrefs.formatTime12h(startTime),
+                        SchedulePrefs.formatTime12h(endTime),
+                        endISO + "::end::" + slotId
+                );
             }
         } catch (Exception ignored) {
         }

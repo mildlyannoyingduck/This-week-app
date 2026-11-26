@@ -21,13 +21,7 @@ BUILD_GRADLE_PATH = os.path.join(APP_DIR, "build.gradle")
 
 ICON_CANDIDATES = [
     os.path.join(ROOT, "native-android", "app-icon.png"),
-    os.path.join(
-        ROOT,
-        "public",
-        "assets",
-        "aistudio",
-        "file_00000000414c8211b4c78f184e843a1c_f1531e13.png",
-    ),
+    os.path.join(ROOT, "public", "assets", "app-icon.png"),
 ]
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
@@ -57,11 +51,11 @@ def bump_version() -> None:
         return
     with open(BUILD_GRADLE_PATH, "r", encoding="utf-8") as f:
         content = f.read()
-    content = re.sub(r"versionCode\s+\d+", "versionCode 5", content, count=1)
-    content = re.sub(r'versionName\s+"[^"]+"', 'versionName "2.1.1"', content, count=1)
+    content = re.sub(r"versionCode\s+\d+", "versionCode 19", content, count=1)
+    content = re.sub(r'versionName\s+"[^"]+"', 'versionName "4.0.2"', content, count=1)
     with open(BUILD_GRADLE_PATH, "w", encoding="utf-8") as f:
         f.write(content)
-    print("Updated Android app version to 2.1.1 (versionCode 5)")
+    print("Updated Android app version to 4.0.2 (versionCode 19)")
 
 
 def generate_launcher_icons() -> None:
@@ -102,15 +96,11 @@ def generate_launcher_icons() -> None:
         round_icon.paste(square, (0, 0), mask)
         round_icon.save(os.path.join(mipmap_dir, "ic_launcher_round.png"), "PNG")
 
-        # Adaptive icon foreground (scaled to 72% inside 108dp safe zone so text never crops)
-        fg_canvas = Image.new("RGBA", (fg_px, fg_px), (0, 0, 0, 0))
-        inner_px = int(round(fg_px * 0.72))
-        inner = base.resize((inner_px, inner_px), resample)
-        offset = (fg_px - inner_px) // 2
-        fg_canvas.paste(inner, (offset, offset), inner)
-        fg_canvas.save(os.path.join(mipmap_dir, "ic_launcher_foreground.png"), "PNG")
+        # Adaptive icon foreground (full-bleed edge-to-edge fill; crystal calendar sits inside 66% safe zone)
+        fg_full = base.resize((fg_px, fg_px), resample)
+        fg_full.save(os.path.join(mipmap_dir, "ic_launcher_foreground.png"), "PNG")
 
-    # Match dark obsidian background behind adaptive icon foreground
+    # Match deep Arctic sapphire backdrop behind adaptive icon foreground
     values_dir = os.path.join(RES_DIR, "values")
     os.makedirs(values_dir, exist_ok=True)
     bg_xml = os.path.join(values_dir, "ic_launcher_background.xml")
@@ -118,7 +108,7 @@ def generate_launcher_icons() -> None:
         f.write(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<resources>\n'
-            '    <color name="ic_launcher_background">#020614</color>\n'
+            '    <color name="ic_launcher_background">#0547B8</color>\n'
             '</resources>\n'
         )
 
@@ -192,6 +182,8 @@ def patch_manifest() -> None:
     app_el = root.find("application")
     if app_el is None:
         raise RuntimeError("Missing <application> in AndroidManifest.xml")
+
+    app_el.set(a("allowBackup"), "true")
 
     # Ensure LockOverlayActivity exists
     existing_activities = {el.attrib.get(a("name")) for el in app_el.findall("activity")}
