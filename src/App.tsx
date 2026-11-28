@@ -1853,6 +1853,12 @@ export default function App() {
   const handleApproveSuggestedSlot = useCallback(
     (task: StudyTask, sug: SlotSuggestion) => {
       const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
+      const fallbackSubtitle =
+        task.kind === 'homework'
+          ? task.sourceClassTitle
+            ? `Homework · ${task.sourceClassTitle}`
+            : 'Class Homework'
+          : sug.reason;
       const newSlot: TimetableSlot = {
         id: `slot-task-${Date.now()}`,
         day: sug.day,
@@ -1863,7 +1869,10 @@ export default function App() {
         subject: task.subject,
         unitId: task.unitId,
         title: task.title,
-        subtitle: sug.reason,
+        subtitle:
+          task.kind === 'homework' && sug.reason === 'Scheduled manually'
+            ? fallbackSubtitle
+            : sug.reason || fallbackSubtitle,
         autoBlock: sug.autoBlock,
         mode: 'online',
         travelBeforeMins: 0,

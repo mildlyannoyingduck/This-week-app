@@ -131,8 +131,9 @@ export interface StudyTask {
   title: string;
   subject: SubjectId;
   unitId?: string;
-  kind: 'task' | 'revision-loop' | 'paper-review';
+  kind: 'task' | 'revision-loop' | 'paper-review' | 'homework';
   sourceClassSlotId?: string;
+  sourceClassTitle?: string;
   linkedPaperId?: string;
   defaultSessionMins: number;
   targetMinutes?: number;

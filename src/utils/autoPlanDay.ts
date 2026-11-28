@@ -197,29 +197,45 @@ export function buildAutoPlanForDay(options: {
   // Build candidate study pool
   const pool: CandidateTopic[] = [];
 
-  // 1. Active Planner tasks (prioritize deadline <= 3d or not yet scheduled today)
+  // 1. Active Planner tasks & saved Class Homework (prioritize deadline <= 3d or not yet scheduled today)
   for (const t of tasks) {
     if (t.status !== 'active' || scheduledTaskIdsToday.has(t.id)) continue;
+    const isHomework = t.kind === 'homework';
     const deadlineBonus =
       t.deadlineISO && t.deadlineISO <= targetDateISO
         ? -25
         : t.deadlineISO
-          ? 0
+          ? isHomework
+            ? -6
+            : 0
           : 12;
+    const hwLabel = t.sourceClassTitle ? `Homework · ${t.sourceClassTitle}` : 'Class Homework';
     pool.push({
       subject: t.subject,
-      title: t.title,
-      subtitle: t.deadlineISO
-        ? `Task deadline · ${t.importance ?? 'medium'} priority`
-        : 'Active unit task',
+      title: isHomework ? `HW: ${t.title}` : t.title,
+      subtitle: isHomework
+        ? t.deadlineISO
+          ? `${hwLabel} · Due ${t.deadlineISO}`
+          : hwLabel
+        : t.deadlineISO
+          ? `Task deadline · ${t.importance ?? 'medium'} priority`
+          : 'Active unit task',
       reason: t.deadlineISO && t.deadlineISO <= targetDateISO
-        ? 'Due today · prioritized first'
-        : 'Open active task in Planner',
+        ? isHomework
+          ? 'Homework due today · prioritized first'
+          : 'Due today · prioritized first'
+        : isHomework
+          ? 'Saved class homework'
+          : 'Open active task in Planner',
       source: 'task',
-      preferredDurationMins: Math.min(120, Math.max(60, t.defaultSessionMins || 60)),
+      preferredDurationMins: Math.min(120, Math.max(45, t.defaultSessionMins || 60)),
       unitId: t.unitId,
       linkedTaskId: t.id,
-      priority: IMPORTANCE_SCORE[t.importance ?? 'medium'] * 12 + deadlineBonus + subjectRankBonus[t.subject],
+      priority:
+        IMPORTANCE_SCORE[t.importance ?? 'medium'] * 12 +
+        deadlineBonus +
+        (isHomework ? -4 : 0) +
+        subjectRankBonus[t.subject],
     });
   }
 

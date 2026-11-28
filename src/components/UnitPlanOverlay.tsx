@@ -74,6 +74,7 @@ interface UnitPlanOverlayProps {
   onUpdateTask: (task: StudyTask) => void;
   onDeleteTask: (taskId: string) => void;
   onSuggestSlot: (task: StudyTask) => void;
+  onManualSlot?: (task: StudyTask) => void;
   onToggleLinkedSlotComplete: (slot: TimetableSlot) => void;
   onOpenPartialModal: (slot: TimetableSlot, currentLoggedMins: number) => void;
   onDeleteLinkedSlot: (slotId: string) => void;
@@ -138,6 +139,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   onUpdateTask,
   onDeleteTask,
   onSuggestSlot,
+  onManualSlot,
   onToggleLinkedSlotComplete,
   onOpenPartialModal,
   onDeleteLinkedSlot,
@@ -464,6 +466,14 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             {/* Motivational Headline + Clean Unboxed Metadata */}
             <div className="min-w-0 flex-1 text-center sm:text-left">
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-semibold sm:justify-start">
+                {task.kind === 'homework' && (
+                  <>
+                    <span className="text-sky-700 dark:text-cyan-300">
+                      {task.sourceClassTitle ? `Homework · ${task.sourceClassTitle}` : 'Class Homework'}
+                    </span>
+                    <span className="opacity-35" aria-hidden="true">·</span>
+                  </>
+                )}
                 <span className={computed.stageTheme.accentText}>{computed.imp.label}</span>
                 {computed.deadlineLabel && (
                   <>
@@ -1270,17 +1280,35 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
           </button>
 
           {task.status === 'active' && (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap();
-                onSuggestSlot(task);
-              }}
-              className={`tactile-press inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r px-4 text-xs font-bold text-white shadow-lg ${computed.stageTheme.ctaGrad}`}
-            >
-              <CalendarPlus className="h-4 w-4" />
-              <span className="hidden xs:inline sm:inline">Schedule Next</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onManualSlot && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    onManualSlot(task);
+                  }}
+                  className="ios-glass-control tactile-press inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-bold text-[#07142B] whitespace-nowrap dark:text-white"
+                >
+                  <Clock className="h-4 w-4" />
+                  <span className="hidden sm:inline">Pick Time</span>
+                  <span className="sm:hidden">Manual</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  onSuggestSlot(task);
+                }}
+                className={`tactile-press inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r px-4 text-xs font-bold text-white shadow-lg whitespace-nowrap ${computed.stageTheme.ctaGrad}`}
+              >
+                <CalendarPlus className="h-4 w-4" />
+                <span className="hidden xs:inline sm:inline">
+                  {onManualSlot ? 'Auto Fit' : 'Schedule Next'}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>

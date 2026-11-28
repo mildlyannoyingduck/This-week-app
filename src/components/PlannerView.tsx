@@ -4,6 +4,8 @@ import {
   BookOpen,
   CalendarPlus,
   Check,
+  ClipboardList,
+  Clock,
   FileText,
   GripVertical,
   Lock,
@@ -37,8 +39,10 @@ import {
   addDaysISO,
   formatDeadlineRelative,
   formatShortDateISO,
+  getDayOfWeek,
   getTodayISO,
   getWeekDaysForOffset,
+  parseISODateLocal,
 } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
 import { computeTaskReward } from '../utils/progressionEngine';
@@ -81,7 +85,7 @@ interface PlannerViewProps {
 }
 
 type PlannerMode = 'queue' | 'units';
-type TaskFilterTab = 'active' | 'needs-slot' | 'completed';
+type TaskFilterTab = 'active' | 'homework' | 'needs-slot' | 'completed';
 
 const SUBJECT_ACTIVE_RING: Record<SubjectId, string> = {
   biology: 'ring-2 ring-emerald-400/80 dark:ring-emerald-300/75',
@@ -281,9 +285,12 @@ export const PlannerView = memo(function PlannerView({
   const [subjectFilter, setSubjectFilter] = useState<'all' | SubjectId>('all');
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [newKind, setNewKind] = useState<'task' | 'homework'>('task');
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState<SubjectId>('physics');
   const [newUnitId, setNewUnitId] = useState<string>('');
+  const [newSourceClassSlotId, setNewSourceClassSlotId] = useState<string>('');
+  const [newSourceClassTitle, setNewSourceClassTitle] = useState<string>('');
   const [newImportance, setNewImportance] = useState<TaskImportance>('medium');
   const [newDeadlineISO, setNewDeadlineISO] = useState<string>('');
   const [newSessionMins, setNewSessionMins] = useState(90);
@@ -384,10 +391,40 @@ export const PlannerView = memo(function PlannerView({
   );
 
   const activeTasksCount = sortedTasks.filter((t) => t.status === 'active').length;
+  const activeHomeworkCount = sortedTasks.filter(
+    (t) => t.status === 'active' && t.kind === 'homework',
+  ).length;
   const needsSlotCount = sortedTasks.filter(
     (t) => statsById[t.id]?.needsFollowUpSlot,
   ).length;
   const completedTasksCount = sortedTasks.filter((t) => t.status === 'completed').length;
+
+  const classOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      subject: SubjectId;
+      day: TimetableSlot['day'];
+      label: string;
+    }> = [];
+    for (const s of slots) {
+      if (s.category !== 'class') continue;
+      const key = `${s.subject}::${s.title}::${s.day}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        subject: s.subject,
+        day: s.day,
+        label: `${s.title} (${s.day})`,
+      });
+    }
+    return list;
+  }, [slots]);
 
   const subjectMomentum = useMemo(() => {
     const items = (['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
@@ -425,6 +462,7 @@ export const PlannerView = memo(function PlannerView({
       if (subjectFilter !== 'all' && t.subject !== subjectFilter) return false;
       const st = statsById[t.id];
       if (filterTab === 'active') return t.status === 'active';
+      if (filterTab === 'homework') return t.status === 'active' && t.kind === 'homework';
       if (filterTab === 'needs-slot') return Boolean(st?.needsFollowUpSlot);
       return t.status === 'completed';
     });
@@ -432,7 +470,11 @@ export const PlannerView = memo(function PlannerView({
 
   const inspectTask = sortedTasks.find((t) => t.id === inspectTaskId) ?? null;
 
-  const openSuggesterForTask = (task: StudyTask, customDuration?: number) => {
+  const openSuggesterForTask = (
+    task: StudyTask,
+    customDuration?: number,
+    initialMode: 'auto' | 'manual' = 'auto',
+  ) => {
     haptics.tap();
     onRequestSlotPicker(
       {
@@ -442,22 +484,47 @@ export const PlannerView = memo(function PlannerView({
         deadlineISO: task.deadlineISO,
         importance: task.importance ?? 'medium',
         autoBlockDefault: task.autoBlockDefault,
-        badgeLabel: `${SUBJECT_META[task.subject].name} · Planner Slot`,
+        badgeLabel:
+          task.kind === 'homework'
+            ? `${SUBJECT_META[task.subject].name} · Class Homework`
+            : `${SUBJECT_META[task.subject].name} · Planner Slot`,
+        subtitleNote:
+          task.kind === 'homework' && task.sourceClassTitle
+            ? `Homework · ${task.sourceClassTitle}`
+            : undefined,
+        initialMode,
       },
       (sug) => onApproveSuggestedSlot(task, sug),
     );
   };
 
-  const handleOpenCreate = (presetSubject?: SubjectId, presetUnitId?: string) => {
+  const computeDueBeforeClassISO = (classDay: TimetableSlot['day']): string => {
+    for (let offset = 2; offset <= 8; offset++) {
+      const classDateISO = addDaysISO(todayISO, offset);
+      if (getDayOfWeek(parseISODateLocal(classDateISO)) === classDay) {
+        return addDaysISO(classDateISO, -1);
+      }
+    }
+    return addDaysISO(todayISO, 6);
+  };
+
+  const handleOpenCreate = (
+    presetSubject?: SubjectId,
+    presetUnitId?: string,
+    presetKind: 'task' | 'homework' = 'task',
+  ) => {
     haptics.tap();
     const subj = presetSubject ?? (subjectFilter === 'all' ? 'physics' : subjectFilter);
     const unitObj = findSyllabusUnit(presetUnitId);
+    setNewKind(presetKind);
     setNewTitle(unitObj ? `Cover ${unitObj.code}: ${unitObj.title}` : '');
     setNewSubject(subj);
     setNewUnitId(presetUnitId ?? '');
-    setNewImportance('medium');
-    setNewDeadlineISO('');
-    setNewSessionMins(90);
+    setNewSourceClassSlotId('');
+    setNewSourceClassTitle('');
+    setNewImportance(presetKind === 'homework' ? 'high' : 'medium');
+    setNewDeadlineISO(presetKind === 'homework' ? addDaysISO(todayISO, 5) : '');
+    setNewSessionMins(presetKind === 'homework' ? 60 : 90);
     setNewTargetHours('');
     setNewChecklistDraft('');
     setNewChecklistItems([]);
@@ -509,16 +576,18 @@ export const PlannerView = memo(function PlannerView({
     setNewChecklistDraft('');
   };
 
-  const handleCreateTask = (andSuggestImmediately: boolean) => {
+  const handleCreateTask = (scheduleMode: 'none' | 'auto' | 'manual') => {
     if (!newTitle.trim()) return;
     haptics.success();
     const targetHoursNum = Number(newTargetHours);
     const created: StudyTask = {
-      id: `task-${Date.now()}`,
+      id: `${newKind === 'homework' ? 'hw' : 'task'}-${Date.now()}`,
       title: newTitle.trim(),
       subject: newSubject,
       unitId: newUnitId || undefined,
-      kind: 'task',
+      kind: newKind,
+      sourceClassSlotId: newKind === 'homework' && newSourceClassSlotId ? newSourceClassSlotId : undefined,
+      sourceClassTitle: newKind === 'homework' && newSourceClassTitle ? newSourceClassTitle : undefined,
       defaultSessionMins: newSessionMins,
       targetMinutes:
         !isNaN(targetHoursNum) && targetHoursNum > 0
@@ -536,9 +605,9 @@ export const PlannerView = memo(function PlannerView({
     onAddTask(created);
     setCreateOpen(false);
     setPlannerMode('queue');
-    setFilterTab('active');
-    if (andSuggestImmediately) {
-      openSuggesterForTask(created, created.defaultSessionMins);
+    setFilterTab(newKind === 'homework' ? 'homework' : 'active');
+    if (scheduleMode === 'auto' || scheduleMode === 'manual') {
+      openSuggesterForTask(created, created.defaultSessionMins, scheduleMode);
     }
   };
 
@@ -610,7 +679,7 @@ export const PlannerView = memo(function PlannerView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="ios-glass grid grid-cols-2 items-center rounded-full p-1">
             {(
               [
@@ -654,7 +723,16 @@ export const PlannerView = memo(function PlannerView({
 
           <button
             type="button"
-            onClick={() => handleOpenCreate()}
+            onClick={() => handleOpenCreate(undefined, undefined, 'homework')}
+            className="ios-glass-control tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/45 px-3.5 text-xs font-semibold text-amber-800 dark:border-amber-400/40 dark:text-amber-200 whitespace-nowrap shrink-0"
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            <span>+ Homework</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenCreate(undefined, undefined, 'task')}
             className="tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500 whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -907,10 +985,11 @@ export const PlannerView = memo(function PlannerView({
         <>
           {/* Filter Controls */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="ios-glass relative grid grid-cols-3 items-center rounded-full p-1">
+            <div className="ios-glass relative flex flex-wrap items-center gap-1 rounded-full p-1">
               {(
                 [
                   { id: 'active', label: `Active (${activeTasksCount})` },
+                  { id: 'homework', label: `Homework (${activeHomeworkCount})` },
                   { id: 'needs-slot', label: `Needs Slot (${needsSlotCount})` },
                   { id: 'completed', label: `Done (${completedTasksCount})` },
                 ] as { id: TaskFilterTab; label: string }[]
@@ -926,7 +1005,9 @@ export const PlannerView = memo(function PlannerView({
                     }}
                     className={`min-h-[34px] rounded-full px-3 text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
-                        ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                        ? tab.id === 'homework'
+                          ? 'bg-amber-500 text-white shadow-sm'
+                          : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
                     }`}
                   >
@@ -964,36 +1045,56 @@ export const PlannerView = memo(function PlannerView({
           {/* Task Queue List */}
           {visibleTasks.length === 0 ? (
             <section className="ios-glass mt-4 flex flex-col items-center justify-center rounded-[34px] px-6 py-12 text-center">
-              <CalendarPlus className="h-8 w-8 text-blue-600 dark:text-sky-300" />
+              {filterTab === 'homework' ? (
+                <ClipboardList className="h-8 w-8 text-amber-500 dark:text-amber-300" />
+              ) : (
+                <CalendarPlus className="h-8 w-8 text-blue-600 dark:text-sky-300" />
+              )}
               <p className="mt-3 text-sm font-semibold text-[#07142B] dark:text-white">
                 {filterTab === 'completed'
                   ? 'No completed tasks yet'
-                  : filterTab === 'needs-slot'
-                    ? 'All active tasks already have upcoming Timetable slots'
-                    : 'Your Planner queue is clear'}
+                  : filterTab === 'homework'
+                    ? 'No class homework saved yet'
+                    : filterTab === 'needs-slot'
+                      ? 'All active tasks already have upcoming Timetable slots'
+                      : 'Your Planner queue is clear'}
               </p>
               <p className="mt-1 max-w-sm text-xs text-[#0B234A]/70 dark:text-sky-200/75">
-                Create a study task or open Units (35) to pick a syllabus unit, set its deadline &amp; importance, and drop it into open Timetable gaps.
+                {filterTab === 'homework'
+                  ? 'Log homework you get from any class, save it here, and schedule a slot manually or automatically whenever you are ready.'
+                  : 'Create a study task or open Units (35) to pick a syllabus unit, set its deadline & importance, and drop it into open Timetable gaps.'}
               </p>
               {filterTab !== 'completed' && (
                 <div className="mt-4 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenCreate()}
-                    className="min-h-[44px] rounded-full bg-blue-600 px-5 text-xs font-semibold text-white shadow-md shadow-blue-600/25 transition-transform duration-100 active:scale-95 dark:bg-blue-500"
-                  >
-                    Create First Task
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      setPlannerMode('units');
-                    }}
-                    className="ios-glass-control min-h-[44px] rounded-full px-5 text-xs font-semibold transition-transform duration-100 active:scale-95"
-                  >
-                    Browse 35 Units
-                  </button>
+                  {filterTab === 'homework' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreate(undefined, undefined, 'homework')}
+                      className="min-h-[44px] rounded-full bg-amber-500 px-5 text-xs font-semibold text-white shadow-md shadow-amber-500/25 transition-transform duration-100 active:scale-95"
+                    >
+                      Log Class Homework
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCreate()}
+                        className="min-h-[44px] rounded-full bg-blue-600 px-5 text-xs font-semibold text-white shadow-md shadow-blue-600/25 transition-transform duration-100 active:scale-95 dark:bg-blue-500"
+                      >
+                        Create First Task
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setPlannerMode('units');
+                        }}
+                        className="ios-glass-control min-h-[44px] rounded-full px-5 text-xs font-semibold transition-transform duration-100 active:scale-95"
+                      >
+                        Browse 35 Units
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </section>
@@ -1095,6 +1196,14 @@ export const PlannerView = memo(function PlannerView({
                       >
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                           <span className={`font-semibold ${subj.text}`}>{subj.name}</span>
+                          {task.kind === 'homework' && (
+                            <>
+                              <span className="opacity-45">·</span>
+                              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                {task.sourceClassTitle ? `Homework (${task.sourceClassTitle})` : 'Class Homework'}
+                              </span>
+                            </>
+                          )}
                           {task.kind === 'paper-review' && (
                             <>
                               <span className="opacity-45">·</span>
@@ -1331,14 +1440,26 @@ export const PlannerView = memo(function PlannerView({
                           </button>
 
                           {task.status === 'active' && (
-                            <button
-                              type="button"
-                              onClick={() => openSuggesterForTask(task)}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600/95 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
-                            >
-                              <CalendarPlus className="h-3.5 w-3.5" />
-                              <span>Suggest Slot</span>
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openSuggesterForTask(task, undefined, 'manual')}
+                                title="Pick exact date & time manually"
+                                className="ios-glass-control inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-95 dark:text-sky-100 whitespace-nowrap"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                                <span>Manual</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openSuggesterForTask(task, undefined, 'auto')}
+                                title="Auto-suggest best free gaps"
+                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600/95 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
+                              >
+                                <CalendarPlus className="h-3.5 w-3.5" />
+                                <span>Auto</span>
+                              </button>
+                            </div>
                           )}
                         </div>
 
@@ -1356,14 +1477,16 @@ export const PlannerView = memo(function PlannerView({
       )}
       </div>
 
-      {/* Create New Study Task Modal */}
+      {/* Create New Study Task / Class Homework Modal */}
       <CrystalSheet
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         maxWidthClass="max-w-lg"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">New Study Task</h2>
+          <h2 className="text-lg font-semibold">
+            {newKind === 'homework' ? 'Log Class Homework' : 'New Study Task'}
+          </h2>
           <button
             type="button"
             onClick={() => setCreateOpen(false)}
@@ -1374,16 +1497,92 @@ export const PlannerView = memo(function PlannerView({
           </button>
         </div>
 
-        <div className="mt-4 space-y-3.5">
+        <div className="ios-glass-control mt-3 grid grid-cols-2 gap-1 rounded-full p-1">
+          {(
+            [
+              { id: 'task', label: 'Study Task' },
+              { id: 'homework', label: 'Class Homework' },
+            ] as const
+          ).map((opt) => {
+            const active = newKind === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  haptics.tick();
+                  setNewKind(opt.id);
+                  if (opt.id === 'homework' && !newDeadlineISO) {
+                    setNewDeadlineISO(addDaysISO(todayISO, 5));
+                  }
+                }}
+                className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors ${
+                  active
+                    ? opt.id === 'homework'
+                      ? 'bg-amber-500 text-white shadow-sm'
+                      : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3.5 space-y-3.5">
+          {newKind === 'homework' && classOptions.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                From Class (Auto-sets Subject &amp; Due Date)
+              </label>
+              <select
+                value={newSourceClassSlotId}
+                onChange={(e) => {
+                  const slotId = e.target.value;
+                  setNewSourceClassSlotId(slotId);
+                  const picked = classOptions.find((c) => c.id === slotId);
+                  if (picked) {
+                    haptics.tick();
+                    setNewSourceClassTitle(picked.label);
+                    setNewSubject(picked.subject);
+                    setNewUnitId('');
+                    setNewDeadlineISO(computeDueBeforeClassISO(picked.day));
+                  } else {
+                    setNewSourceClassTitle('');
+                  }
+                }}
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+              >
+                <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                  Any / General Class Homework
+                </option>
+                {classOptions.map((c) => (
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                  >
+                    {SUBJECT_META[c.subject].short} · {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Task Title
+              {newKind === 'homework' ? 'Homework Title / Questions' : 'Task Title'}
             </label>
             <input
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g., Unit 03 Oscillations Past Papers"
+              placeholder={
+                newKind === 'homework'
+                  ? 'e.g., Organic Ex. 4.2 Q1–25 & Tute Worksheet'
+                  : 'e.g., Unit 03 Oscillations Past Papers'
+              }
               className="ios-glass-control mt-1 min-h-[46px] w-full rounded-full px-4 text-sm placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
             />
           </div>
@@ -1674,22 +1873,34 @@ export const PlannerView = memo(function PlannerView({
           />
         </div>
 
-        <div className="mt-5 flex items-center gap-2.5">
+        <div className="mt-5 grid grid-cols-3 gap-2">
           <button
             type="button"
             disabled={!newTitle.trim()}
-            onClick={() => handleCreateTask(false)}
-            className="ios-glass-control min-h-[48px] rounded-full px-4 text-xs font-semibold transition-transform duration-100 active:scale-95 disabled:opacity-45"
+            onClick={() => handleCreateTask('none')}
+            className="ios-glass-control min-h-[48px] rounded-full px-3 text-xs font-semibold transition-transform duration-100 active:scale-95 disabled:opacity-45 whitespace-nowrap"
           >
             Save Only
           </button>
           <button
             type="button"
             disabled={!newTitle.trim()}
-            onClick={() => handleCreateTask(true)}
-            className="min-h-[48px] flex-1 rounded-full bg-blue-600 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
+            onClick={() => handleCreateTask('manual')}
+            className="ios-glass-control min-h-[48px] rounded-full px-3 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-95 disabled:opacity-45 dark:text-sky-100 whitespace-nowrap"
           >
-            Save &amp; Suggest Time Slot
+            Manual Slot
+          </button>
+          <button
+            type="button"
+            disabled={!newTitle.trim()}
+            onClick={() => handleCreateTask('auto')}
+            className={`min-h-[48px] rounded-full px-3 text-xs font-semibold text-white shadow-lg transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
+              newKind === 'homework'
+                ? 'bg-amber-500 shadow-amber-500/25'
+                : 'bg-blue-600 shadow-blue-600/25 dark:bg-blue-500'
+            }`}
+          >
+            Auto Suggest
           </button>
         </div>
       </CrystalSheet>
@@ -1708,7 +1919,8 @@ export const PlannerView = memo(function PlannerView({
         onClose={() => setInspectTaskId(null)}
         onUpdateTask={onUpdateTask}
         onDeleteTask={onDeleteTask}
-        onSuggestSlot={(targetTask) => openSuggesterForTask(targetTask)}
+        onSuggestSlot={(targetTask) => openSuggesterForTask(targetTask, undefined, 'auto')}
+        onManualSlot={(targetTask) => openSuggesterForTask(targetTask, undefined, 'manual')}
         onToggleLinkedSlotComplete={onToggleLinkedSlotComplete}
         onOpenPartialModal={(slot, currentLoggedMins) => {
           setPartialMinsDraft(currentLoggedMins);

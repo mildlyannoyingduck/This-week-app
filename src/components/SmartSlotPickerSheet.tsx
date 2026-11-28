@@ -22,6 +22,8 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeProgressiveSelfStudyXp } from '../utils/progressionEngine';
 import {
+  getDayBusyIntervals,
+  isSlotActiveOnDate,
   minutesToHHMM,
   resolveFridayModeForWeek,
   suggestSlotsForTask,
@@ -39,6 +41,7 @@ export interface SmartSlotPickerPayload {
   autoBlockDefault?: boolean;
   badgeLabel?: string;
   subtitleNote?: string;
+  initialMode?: 'auto' | 'manual';
 }
 
 interface SmartSlotPickerSheetProps {
@@ -78,14 +81,15 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   useEffect(() => {
     if (!open || !target) return;
     const clampedDur = Math.max(15, target.durationMins || 60);
+    const startMode = target.initialMode ?? 'auto';
     setDurMins(clampedDur);
-    setMode('auto');
+    setMode(startMode);
     setTimePref('any');
     setWeekOffset(0);
     setPickedIdx(0);
     setScanSpin(0);
-    const tomorrow = addDaysISO(todayISO, 1);
-    setManualDateISO(tomorrow);
+    const defaultDate = startMode === 'manual' ? todayISO : addDaysISO(todayISO, 1);
+    setManualDateISO(defaultDate);
     setManualStart('18:00');
     setManualEnd(minutesToHHMM(Math.min(1410, toMinutes('18:00') + clampedDur)));
     setManualAutoBlock(target.autoBlockDefault ?? true);
@@ -127,6 +131,32 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     timePref,
     scanSpin,
   ]);
+
+  const manualConflictLabels = useMemo(() => {
+    if (!open || mode !== 'manual' || !manualDateISO) return [];
+    const sMin = toMinutes(manualStart);
+    const eMin = toMinutes(manualEnd);
+    if (eMin <= sMin) return [];
+    const targetDay = getDayOfWeek(parseISODateLocal(manualDateISO));
+    const resolver = { anchor: fridayAnchor, overrides: fridayOverrides };
+    const daySlots = slots.filter((s) => {
+      const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
+      return sDay === targetDay && isSlotActiveOnDate(s, resolver, manualDateISO);
+    });
+    const busy = getDayBusyIntervals(daySlots, targetDay);
+    return busy
+      .filter((b) => b.startMin < eMin && b.endMin > sMin)
+      .map((b) => {
+        const matched = b.slotId ? daySlots.find((s) => s.id === b.slotId) : undefined;
+        const name =
+          b.kind === 'transit'
+            ? matched
+              ? `Travel (${matched.title})`
+              : 'Travel buffer'
+            : matched?.title ?? 'Busy slot';
+        return `${name} (${formatTime12h(minutesToHHMM(b.startMin))}–${formatTime12h(minutesToHHMM(b.endMin))})`;
+      });
+  }, [open, mode, manualDateISO, manualStart, manualEnd, slots, fridayAnchor, fridayOverrides]);
 
   if (!target) return null;
   const subj = SUBJECT_META[target.subject];
@@ -446,6 +476,44 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
               </span>
             </button>
           </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SUGGEST_SESSION_CHIPS.map((mins) => {
+              const active = manualDur === mins;
+              return (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => {
+                    haptics.tick();
+                    const nextEnd = Math.min(1425, toMinutes(manualStart) + mins);
+                    setManualEnd(minutesToHHMM(nextEnd));
+                  }}
+                  className={`tabular-nums min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                      : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100/85'
+                  }`}
+                >
+                  {formatDuration(mins)}
+                </button>
+              );
+            })}
+          </div>
+
+          {manualValid && (
+            <div
+              className={`rounded-[18px] px-3.5 py-2 text-[11px] font-medium ${
+                manualConflictLabels.length > 0
+                  ? 'border border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                  : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+              }`}
+            >
+              {manualConflictLabels.length > 0
+                ? `Overlaps: ${manualConflictLabels.slice(0, 2).join(', ')}`
+                : 'Clean open window · No timetable overlaps'}
+            </div>
+          )}
 
           <div className="ios-glass-control flex items-center justify-between rounded-[20px] px-4 py-2.5">
             <span className="text-xs font-semibold text-[#07142B] dark:text-white">
