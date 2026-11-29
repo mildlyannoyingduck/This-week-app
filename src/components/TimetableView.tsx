@@ -39,6 +39,7 @@ import {
   FridayWeekOverrides,
   MissedLessonItem,
   SlotCategory,
+  StudyTask,
   SubjectId,
   TimetableSlot,
 } from '../types';
@@ -66,6 +67,7 @@ import { GlassTimePicker } from './GlassTimePicker';
 
 interface TimetableViewProps {
   slots: TimetableSlot[];
+  tasks?: StudyTask[];
   missedItems?: MissedLessonItem[];
   weekOffset?: number;
   onChangeWeekOffset?: (offset: number) => void;
@@ -140,6 +142,7 @@ interface PendingRecurringDrop {
 
 export const TimetableView = memo(function TimetableView({
   slots,
+  tasks = [],
   missedItems,
   weekOffset,
   onChangeWeekOffset,
@@ -183,6 +186,12 @@ export const TimetableView = memo(function TimetableView({
   const [categoryFilter, setCategoryFilter] = useState<'all' | SlotCategory>('all');
   const [subjectFilter, setSubjectFilter] = useState<'all' | SubjectId>('all');
   const isFilterActive = categoryFilter !== 'all' || subjectFilter !== 'all';
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, StudyTask>();
+    tasks.forEach((t) => map.set(t.id, t));
+    return map;
+  }, [tasks]);
   const [nowMinutes, setNowMinutes] = useState(() => {
     const d = new Date();
     return d.getHours() * 60 + d.getMinutes();
@@ -545,6 +554,7 @@ export const TimetableView = memo(function TimetableView({
             travelBeforeMins: !isSchoolChoice && classMode === 'physical' ? travelBeforeMins : 0,
             travelAfterMins: !isSchoolChoice && classMode === 'physical' ? travelAfterMins : 0,
             linkedTaskId: existingSlot?.linkedTaskId,
+            seriesDayIndex: existingSlot?.seriesDayIndex,
             specificDateISO: isOneOff ? specificDateInput : undefined,
             skippedDates: isOneOff ? undefined : existingSlot?.skippedDates,
             weekPattern: isOneOff ? undefined : existingSlot?.weekPattern,
@@ -569,6 +579,7 @@ export const TimetableView = memo(function TimetableView({
             linkedTaskId: existingSlot?.linkedTaskId,
             linkedMissedId: existingSlot?.linkedMissedId,
             revisionStage: existingSlot?.revisionStage,
+            seriesDayIndex: existingSlot?.seriesDayIndex,
             sourceClassSlotId: existingSlot?.sourceClassSlotId,
             specificDateISO: isOneOff ? specificDateInput : undefined,
             skippedDates: isOneOff ? undefined : existingSlot?.skippedDates,
@@ -1415,7 +1426,18 @@ export const TimetableView = memo(function TimetableView({
                                 />
                                 <div className="flex items-start justify-between gap-1">
                                   <p className="truncate text-[10.5px] font-bold leading-tight">
-                                    {slot.title}
+                                    {(() => {
+                                      const linkedTask = slot.linkedTaskId
+                                        ? taskById.get(slot.linkedTaskId)
+                                        : undefined;
+                                      const dayLabel =
+                                        linkedTask && slot.seriesDayIndex
+                                          ? `D${slot.seriesDayIndex}/${Math.max(1, linkedTask.plannedDays ?? 1, slot.seriesDayIndex)} · `
+                                          : slot.seriesDayIndex
+                                            ? `D${slot.seriesDayIndex} · `
+                                            : '';
+                                      return `${dayLabel}${slot.title}`;
+                                    })()}
                                   </p>
                                   {!slot.rescheduleLocked && (
                                     <button
@@ -1662,7 +1684,11 @@ export const TimetableView = memo(function TimetableView({
                                     <>
                                       <span className={`font-bold ${subj.text}`}>{subj.short}</span>
                                       {' · '}
-                                      {slot.revisionStage ? `${slot.revisionStage.toUpperCase()} · ` : ''}
+                                      {slot.revisionStage
+                                        ? `${slot.revisionStage.toUpperCase()} · `
+                                        : slot.seriesDayIndex
+                                          ? `D${slot.seriesDayIndex}/${Math.max(1, (slot.linkedTaskId ? taskById.get(slot.linkedTaskId)?.plannedDays : undefined) ?? 1, slot.seriesDayIndex)} · `
+                                          : ''}
                                       {slot.title}
                                     </>
                                   )}
@@ -1835,15 +1861,36 @@ export const TimetableView = memo(function TimetableView({
                             <span className={`font-bold ${subj.text}`}>{subj.name}</span>
                             <span className="opacity-50">·</span>
                             <span className="opacity-75">
-                              {school
-                                ? 'School Day · Unlocked'
-                                : slot.category === 'class'
-                                  ? slot.mode === 'physical'
-                                    ? 'Physical Class'
-                                    : 'Online Class'
-                                  : slot.revisionStage
-                                    ? `Revise ${slot.revisionStage.toUpperCase()}`
-                                    : 'Self-Study'}
+                              {(() => {
+                                const linkedTask = slot.linkedTaskId
+                                  ? taskById.get(slot.linkedTaskId)
+                                  : undefined;
+                                if (school) return 'School Day · Unlocked';
+                                if (slot.category === 'class') {
+                                  return slot.mode === 'physical' ? 'Physical Class' : 'Online Class';
+                                }
+                                if (slot.revisionStage) {
+                                  return `Revise ${slot.revisionStage.toUpperCase()}`;
+                                }
+                                if (linkedTask && slot.seriesDayIndex) {
+                                  const totalD = Math.max(
+                                    1,
+                                    linkedTask.plannedDays ?? 1,
+                                    slot.seriesDayIndex,
+                                  );
+                                  return `Day ${slot.seriesDayIndex}/${totalD} · ${
+                                    linkedTask.kind === 'homework'
+                                      ? 'Homework'
+                                      : linkedTask.kind === 'missed'
+                                        ? 'Missed Catch-Up'
+                                        : 'Series'
+                                  }`;
+                                }
+                                if (slot.seriesDayIndex) {
+                                  return `Day ${slot.seriesDayIndex} · Series`;
+                                }
+                                return 'Self-Study';
+                              })()}
                             </span>
                             {slot.specificDateISO && (
                               <>
@@ -2002,9 +2049,25 @@ export const TimetableView = memo(function TimetableView({
           >
             <span className="inline-flex items-center gap-1.5">
               <Layers className="h-3.5 w-3.5" />
-              <span>Linked to Planner Task · Open Details</span>
+              <span>
+                {(() => {
+                  const linkedTask = taskById.get(editingLinkedTaskId);
+                  const matchingSlot = editingSlotId
+                    ? slots.find((s) => s.id === editingSlotId)
+                    : undefined;
+                  if (linkedTask && matchingSlot?.seriesDayIndex) {
+                    const totalD = Math.max(
+                      1,
+                      linkedTask.plannedDays ?? 1,
+                      matchingSlot.seriesDayIndex,
+                    );
+                    return `Series Day ${matchingSlot.seriesDayIndex}/${totalD} · Open Series`;
+                  }
+                  return 'Linked Series · Open Details';
+                })()}
+              </span>
             </span>
-            <span>View</span>
+            <span>Open</span>
           </button>
         )}
 

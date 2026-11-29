@@ -72,9 +72,11 @@ interface PlannerViewProps {
   onDeleteTask: (taskId: string) => void;
   onReorderTasks: (orderedIds: string[]) => void;
   onApproveSuggestedSlot: (task: StudyTask, suggestion: SlotSuggestion) => void;
+  onApproveSuggestedSlotsBatch?: (task: StudyTask, suggestions: SlotSuggestion[]) => void;
   onRequestSlotPicker: (
     payload: SmartSlotPickerPayload,
     onConfirm: (suggestion: SlotSuggestion) => void,
+    onConfirmBatch?: (suggestions: SlotSuggestion[]) => void,
   ) => void;
   onToggleLinkedSlotComplete: (slot: TimetableSlot) => void;
   onMarkLinkedSlotIncomplete: (slot: TimetableSlot, partialMinutes: number) => void;
@@ -260,6 +262,7 @@ export const PlannerView = memo(function PlannerView({
   onDeleteTask,
   onReorderTasks,
   onApproveSuggestedSlot,
+  onApproveSuggestedSlotsBatch,
   onRequestSlotPicker,
   onToggleLinkedSlotComplete,
   onMarkLinkedSlotIncomplete,
@@ -285,15 +288,16 @@ export const PlannerView = memo(function PlannerView({
   const [subjectFilter, setSubjectFilter] = useState<'all' | SubjectId>('all');
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [newKind, setNewKind] = useState<'task' | 'homework'>('task');
+  const [newKind, setNewKind] = useState<'task' | 'homework' | 'missed'>('task');
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState<SubjectId>('physics');
   const [newUnitId, setNewUnitId] = useState<string>('');
+  const [newPlannedDays, setNewPlannedDays] = useState<number>(3);
   const [newSourceClassSlotId, setNewSourceClassSlotId] = useState<string>('');
   const [newSourceClassTitle, setNewSourceClassTitle] = useState<string>('');
   const [newImportance, setNewImportance] = useState<TaskImportance>('medium');
   const [newDeadlineISO, setNewDeadlineISO] = useState<string>('');
-  const [newSessionMins, setNewSessionMins] = useState(90);
+  const [newSessionMins, setNewSessionMins] = useState(60);
   const [newTargetHours, setNewTargetHours] = useState('');
   const [newChecklistDraft, setNewChecklistDraft] = useState('');
   const [newChecklistItems, setNewChecklistItems] = useState<StudyChecklistItem[]>([]);
@@ -474,11 +478,14 @@ export const PlannerView = memo(function PlannerView({
     task: StudyTask,
     customDuration?: number,
     initialMode: 'auto' | 'manual' = 'auto',
+    seriesDayIndex?: number,
+    batchDayIndices?: number[],
   ) => {
     haptics.tap();
+    const dayPrefix = seriesDayIndex ? `Day ${seriesDayIndex} · ` : '';
     onRequestSlotPicker(
       {
-        title: task.title,
+        title: `${dayPrefix}${task.title}`,
         subject: task.subject,
         durationMins: customDuration ?? task.defaultSessionMins,
         deadlineISO: task.deadlineISO,
@@ -487,14 +494,23 @@ export const PlannerView = memo(function PlannerView({
         badgeLabel:
           task.kind === 'homework'
             ? `${SUBJECT_META[task.subject].name} · Class Homework`
-            : `${SUBJECT_META[task.subject].name} · Planner Slot`,
+            : task.kind === 'missed'
+              ? `${SUBJECT_META[task.subject].name} · Missed Catch-Up`
+              : `${SUBJECT_META[task.subject].name} · Study Series`,
         subtitleNote:
           task.kind === 'homework' && task.sourceClassTitle
             ? `Homework · ${task.sourceClassTitle}`
-            : undefined,
+            : seriesDayIndex
+              ? `Day ${seriesDayIndex} of ${Math.max(1, task.plannedDays ?? 1)}`
+              : undefined,
         initialMode,
+        seriesDayIndex,
+        batchDayIndices,
       },
       (sug) => onApproveSuggestedSlot(task, sug),
+      onApproveSuggestedSlotsBatch
+        ? (sugs) => onApproveSuggestedSlotsBatch(task, sugs)
+        : undefined,
     );
   };
 
@@ -511,19 +527,20 @@ export const PlannerView = memo(function PlannerView({
   const handleOpenCreate = (
     presetSubject?: SubjectId,
     presetUnitId?: string,
-    presetKind: 'task' | 'homework' = 'task',
+    presetKind: 'task' | 'homework' | 'missed' = 'task',
   ) => {
     haptics.tap();
     const subj = presetSubject ?? (subjectFilter === 'all' ? 'physics' : subjectFilter);
     const unitObj = findSyllabusUnit(presetUnitId);
     setNewKind(presetKind);
-    setNewTitle(unitObj ? `Cover ${unitObj.code}: ${unitObj.title}` : '');
+    setNewTitle(unitObj ? `${unitObj.code}: ${unitObj.title}` : '');
     setNewSubject(subj);
     setNewUnitId(presetUnitId ?? '');
+    setNewPlannedDays(presetKind === 'homework' ? 2 : 3);
     setNewSourceClassSlotId('');
     setNewSourceClassTitle('');
     setNewImportance(presetKind === 'homework' ? 'high' : 'medium');
-    setNewDeadlineISO(presetKind === 'homework' ? addDaysISO(todayISO, 5) : '');
+    setNewDeadlineISO('');
     setNewSessionMins(presetKind === 'homework' ? 60 : 90);
     setNewTargetHours('');
     setNewChecklistDraft('');
@@ -533,37 +550,21 @@ export const PlannerView = memo(function PlannerView({
     setCreateOpen(true);
   };
 
-  const handleCoverUnitQuick = (unit: SyllabusUnit) => {
-    const existingActive = sortedTasks.find(
-      (t) => t.unitId === unit.id && t.status === 'active',
-    );
-    if (existingActive) {
-      openSuggesterForTask(existingActive);
-      return;
+  const activeSeriesByUnitId = useMemo(() => {
+    const map: Record<string, StudyTask> = {};
+    for (const t of sortedTasks) {
+      if (!t.unitId) continue;
+      if (!map[t.unitId] || t.status === 'active') {
+        map[t.unitId] = t;
+      }
     }
+    return map;
+  }, [sortedTasks]);
 
-    haptics.success();
-    const created: StudyTask = {
-      id: `task-unit-${Date.now()}`,
-      title: `Cover ${unit.code}: ${unit.title}`,
-      subject: unit.subject,
-      unitId: unit.id,
-      kind: 'task',
-      defaultSessionMins: 90,
-      importance: 'high',
-      checklist: [
-        { id: `chk-u1-${Date.now()}`, text: 'Review theory notes & key concepts', done: false },
-        { id: `chk-u2-${Date.now() + 1}`, text: 'Practice past paper questions', done: false },
-      ],
-      notes: '',
-      status: 'active',
-      order: sortedTasks.length,
-      createdAtISO: todayISO,
-      autoBlockDefault: true,
-    };
-    onAddTask(created);
-    openSuggesterForTask(created, 90);
-  };
+  const activeUnitSeriesList = useMemo(
+    () => sortedTasks.filter((t) => t.status === 'active' && Boolean(t.unitId)),
+    [sortedTasks],
+  );
 
   const handleAddDraftChecklist = () => {
     const clean = newChecklistDraft.trim();
@@ -580,12 +581,14 @@ export const PlannerView = memo(function PlannerView({
     if (!newTitle.trim()) return;
     haptics.success();
     const targetHoursNum = Number(newTargetHours);
+    const clampedDays = Math.max(1, Math.min(21, Math.round(newPlannedDays) || 1));
     const created: StudyTask = {
-      id: `${newKind === 'homework' ? 'hw' : 'task'}-${Date.now()}`,
+      id: `${newKind === 'homework' ? 'hw' : newKind === 'missed' ? 'missed-s' : 'series'}-${Date.now()}`,
       title: newTitle.trim(),
       subject: newSubject,
       unitId: newUnitId || undefined,
       kind: newKind,
+      plannedDays: clampedDays,
       sourceClassSlotId: newKind === 'homework' && newSourceClassSlotId ? newSourceClassSlotId : undefined,
       sourceClassTitle: newKind === 'homework' && newSourceClassTitle ? newSourceClassTitle : undefined,
       defaultSessionMins: newSessionMins,
@@ -606,8 +609,18 @@ export const PlannerView = memo(function PlannerView({
     setCreateOpen(false);
     setPlannerMode('queue');
     setFilterTab(newKind === 'homework' ? 'homework' : 'active');
-    if (scheduleMode === 'auto' || scheduleMode === 'manual') {
-      openSuggesterForTask(created, created.defaultSessionMins, scheduleMode);
+    if (scheduleMode === 'manual') {
+      setInspectTaskId(created.id);
+      openSuggesterForTask(created, created.defaultSessionMins, 'manual', 1);
+    } else if (scheduleMode === 'auto') {
+      const dayIndices = Array.from({ length: clampedDays }, (_, i) => i + 1);
+      openSuggesterForTask(
+        created,
+        created.defaultSessionMins,
+        'auto',
+        clampedDays === 1 ? 1 : undefined,
+        clampedDays > 1 ? dayIndices : undefined,
+      );
     }
   };
 
@@ -674,8 +687,8 @@ export const PlannerView = memo(function PlannerView({
           </h1>
           <p className="mt-0.5 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
             {plannerMode === 'queue'
-              ? 'Study queue with syllabus units, deadlines, importance & smart gap fitting'
-              : 'Cover all 35 A/L Biology, Physics & Chemistry units systematically'}
+              ? 'Day-by-day study series, class homework, deadlines & smart gap scheduling'
+              : 'Turn any of the 35 A/L Biology, Physics & Chemistry units into a multi-day series'}
           </p>
         </div>
 
@@ -683,7 +696,7 @@ export const PlannerView = memo(function PlannerView({
           <div className="ios-glass grid grid-cols-2 items-center rounded-full p-1">
             {(
               [
-                { id: 'queue', label: 'Queue' },
+                { id: 'queue', label: 'Series' },
                 { id: 'units', label: 'Units (35)' },
               ] as { id: PlannerMode; label: string }[]
             ).map((m) => {
@@ -736,7 +749,7 @@ export const PlannerView = memo(function PlannerView({
             className="tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500 whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>New Task</span>
+            <span>Create Series</span>
           </button>
         </div>
       </div>
@@ -850,8 +863,58 @@ export const PlannerView = memo(function PlannerView({
 
       <div key={plannerMode} className="animate-panel-in">
       {plannerMode === 'units' ? (
-        /* SYLLABUS UNITS COVERAGE TRACKER */
+        /* SYLLABUS UNITS AS NATIVE UNIT SERIES */
         <section className="mt-4 space-y-3.5">
+          {activeUnitSeriesList.length > 0 && (
+            <div className="ios-glass-strong rounded-[28px] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-blue-700 dark:text-cyan-300">
+                    Continue Active Unit Series
+                  </p>
+                  <p className="text-xs text-[#0B234A]/70 dark:text-sky-200/75">
+                    Pick up where you left off across your active syllabus series
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {activeUnitSeriesList.slice(0, 4).map((seriesTask) => {
+                  const sMeta = SUBJECT_META[seriesTask.subject];
+                  const st = statsById[seriesTask.id];
+                  const planned = Math.max(1, seriesTask.plannedDays ?? 1, st?.timeline.length ?? 0);
+                  const doneCount = st?.completedCount ?? 0;
+                  return (
+                    <button
+                      key={`active-u-${seriesTask.id}`}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setInspectTaskId(seriesTask.id);
+                      }}
+                      className={`perf-card flex items-center justify-between gap-3 rounded-[22px] border p-3.5 text-left transition-transform active:scale-[0.99] ${SUBJECT_GLASS_CARD[seriesTask.subject]}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                          <span className={sMeta.text}>{sMeta.name}</span>
+                          <span className="opacity-40">·</span>
+                          <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
+                            {doneCount}/{planned} Days
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs font-bold text-[#07142B] dark:text-white">
+                          {seriesTask.title}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs font-bold text-blue-700 dark:text-cyan-300">
+                        Open &rarr;
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="ios-glass flex flex-wrap items-center justify-between gap-3 rounded-[28px] p-4 sm:px-5">
             <div className="flex items-center gap-2">
               {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((sub) => {
@@ -894,6 +957,11 @@ export const PlannerView = memo(function PlannerView({
             {activeUnitsList.map((unit) => {
               const subj = SUBJECT_META[unit.subject];
               const isCovered = Boolean(unitCoveredMap[unit.id]);
+              const linkedSeries = activeSeriesByUnitId[unit.id];
+              const linkedStats = linkedSeries ? statsById[linkedSeries.id] : undefined;
+              const plannedDaysCount = linkedSeries
+                ? Math.max(1, linkedSeries.plannedDays ?? 1, linkedStats?.timeline.length ?? 0)
+                : 0;
               const ust = unitStatsMap[unit.id] ?? {
                 investedMins: 0,
                 scheduledMins: 0,
@@ -932,6 +1000,14 @@ export const PlannerView = memo(function PlannerView({
                         <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
                           {formatDuration(ust.investedMins)} studied
                         </span>
+                        {linkedSeries && linkedSeries.status === 'active' && (
+                          <>
+                            <span className="opacity-40">·</span>
+                            <span className="tabular-nums font-semibold text-blue-700 dark:text-cyan-300">
+                              Series Day {Math.min(plannedDaysCount, (linkedStats?.completedCount ?? 0) + 1)}/{plannedDaysCount}
+                            </span>
+                          </>
+                        )}
                         {ust.scheduledMins > 0 && (
                           <>
                             <span className="opacity-40">·</span>
@@ -960,21 +1036,30 @@ export const PlannerView = memo(function PlannerView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCreate(unit.subject, unit.id)}
-                      className="ios-glass-control min-h-[38px] rounded-full px-3.5 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-95 dark:text-white whitespace-nowrap"
-                    >
-                      Custom Task
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCoverUnitQuick(unit)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      <span>Cover Unit</span>
-                    </button>
+                    {linkedSeries ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap();
+                            setInspectTaskId(linkedSeries.id);
+                          }}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>Open Series</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCreate(unit.subject, unit.id, 'task')}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>Start Series</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1196,63 +1281,62 @@ export const PlannerView = memo(function PlannerView({
                       >
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                           <span className={`font-semibold ${subj.text}`}>{subj.name}</span>
-                          {task.kind === 'homework' && (
-                            <>
-                              <span className="opacity-45">·</span>
-                              <span className="font-semibold text-amber-700 dark:text-amber-300">
-                                {task.sourceClassTitle ? `Homework (${task.sourceClassTitle})` : 'Class Homework'}
-                              </span>
-                            </>
-                          )}
-                          {task.kind === 'paper-review' && (
-                            <>
-                              <span className="opacity-45">·</span>
-                              <span className="font-semibold text-sky-700 dark:text-cyan-300">
-                                Paper Review
-                              </span>
-                            </>
-                          )}
+                          <span className="opacity-40">·</span>
+                          <span className="font-semibold text-[#0B234A]/80 dark:text-sky-100/85">
+                            {task.kind === 'homework'
+                              ? task.sourceClassTitle
+                                ? `Homework (${task.sourceClassTitle})`
+                                : 'Homework'
+                              : task.kind === 'missed'
+                                ? 'Missed'
+                                : task.kind === 'paper-review'
+                                  ? 'Paper Review'
+                                  : 'Unit Covering'}
+                          </span>
                           {unit && (
                             <>
-                              <span className="opacity-45">·</span>
+                              <span className="opacity-40">·</span>
                               <span className="font-medium text-[#0B234A]/80 dark:text-sky-100/85">
-                                {unit.code}: {unit.title}
+                                {unit.code}
                               </span>
                             </>
                           )}
-                          <span className="opacity-45">·</span>
+                          <span className="opacity-40">·</span>
                           <span className={`font-semibold ${imp.text}`}>{imp.short}</span>
-                          {totalPlanSessions > 0 && (
-                            <>
-                              <span className="opacity-45">·</span>
-                              <span
-                                className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                                  st.completedCount === totalPlanSessions
-                                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-                                    : 'bg-blue-500/15 text-blue-700 dark:bg-sky-300/15 dark:text-cyan-300'
-                                }`}
-                              >
-                                {st.completedCount === totalPlanSessions
-                                  ? `✓ All ${totalPlanSessions} done`
-                                  : `${st.completedCount}/${totalPlanSessions} sessions`}
-                              </span>
-                            </>
-                          )}
+                          {(() => {
+                            const plannedDaysCount = Math.max(
+                              1,
+                              task.plannedDays ?? 1,
+                              totalPlanSessions,
+                            );
+                            if (plannedDaysCount <= 1 && totalPlanSessions === 0) return null;
+                            return (
+                              <>
+                                <span className="opacity-40">·</span>
+                                <span
+                                  className={`tabular-nums font-bold ${
+                                    st.completedCount >= plannedDaysCount && totalPlanSessions > 0
+                                      ? 'text-emerald-700 dark:text-emerald-300'
+                                      : 'text-blue-700 dark:text-cyan-300'
+                                  }`}
+                                >
+                                  {st.completedCount}/{plannedDaysCount}{' '}
+                                  {plannedDaysCount === 1 ? 'Day' : 'Days'}
+                                </span>
+                              </>
+                            );
+                          })()}
                           {deadlineLabel && (
                             <>
-                              <span className="opacity-45">·</span>
+                              <span className="opacity-40">·</span>
                               <span className="tabular-nums font-medium text-orange-600 dark:text-orange-300">
                                 {deadlineLabel}
                               </span>
                             </>
                           )}
-                          <span className="opacity-45">·</span>
-                          <span className="tabular-nums font-medium text-[#0B234A]/80 dark:text-sky-100/85">
-                            {formatDuration(st.loggedMinutes)} invested
-                          </span>
-                          {st.nextUpcomingSlot ? (
+                          {st.nextUpcomingSlot && (
                             <>
-                              <span className="opacity-45">·</span>
+                              <span className="opacity-40">·</span>
                               <span className="tabular-nums text-blue-700 dark:text-cyan-300">
                                 Next: {st.nextUpcomingSlot.specificDateISO
                                   ? formatShortDateISO(st.nextUpcomingSlot.specificDateISO)
@@ -1260,16 +1344,6 @@ export const PlannerView = memo(function PlannerView({
                                 {formatTime12h(st.nextUpcomingSlot.startTime)}
                               </span>
                             </>
-                          ) : (
-                            task.status === 'active' &&
-                            st.completedCount < totalPlanSessions && (
-                              <>
-                                <span className="opacity-45">·</span>
-                                <span className="font-medium text-orange-600 dark:text-orange-300">
-                                  Needs next slot
-                                </span>
-                              </>
-                            )
                           )}
                         </div>
 
@@ -1277,88 +1351,79 @@ export const PlannerView = memo(function PlannerView({
                           {task.title}
                         </p>
 
-                        {/* Multi-Day Plan Segmented Progress Bar + Chronological Day Step Chips */}
-                        {totalPlanSessions > 0 && (
-                          <div className="mt-2.5 space-y-2">
-                            <div
-                              className="grid gap-1"
-                              style={{
-                                gridTemplateColumns: `repeat(${totalPlanSessions}, minmax(0, 1fr))`,
-                              }}
-                            >
-                              {st.timeline.map((entry) => (
-                                <div
-                                  key={entry.slot.id}
-                                  className={`h-1.5 rounded-full ${
-                                    entry.status === 'completed'
-                                      ? 'bg-emerald-500'
-                                      : entry.status === 'partial'
-                                        ? 'bg-amber-400'
-                                        : entry.status === 'overdue'
-                                          ? 'bg-orange-500/85'
-                                          : entry.isUpNext
-                                            ? 'bg-cyan-400'
-                                            : 'bg-blue-500/20 dark:bg-sky-300/20'
-                                  }`}
-                                />
-                              ))}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {st.timeline.map((entry) => {
-                                const shortDay = `${entry.slot.day} ${formatShortDateISO(entry.dateISO).replace(/^[A-Za-z]+\s/, '')}`;
-                                if (entry.status === 'completed') {
-                                  return (
-                                    <span
-                                      key={entry.slot.id}
-                                      className="tabular-nums inline-flex items-center gap-1 rounded-full bg-emerald-500/18 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
-                                    >
-                                      ✓ {shortDay}
-                                    </span>
-                                  );
-                                }
-                                if (entry.status === 'partial') {
-                                  return (
-                                    <span
-                                      key={entry.slot.id}
-                                      className="tabular-nums inline-flex items-center gap-1 rounded-full bg-amber-500/18 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300"
-                                    >
-                                      ↺ {shortDay} ({formatDuration(entry.loggedMins)})
-                                    </span>
-                                  );
-                                }
-                                if (entry.status === 'overdue') {
-                                  return (
-                                    <span
-                                      key={entry.slot.id}
-                                      className="tabular-nums inline-flex items-center gap-1 rounded-full bg-orange-500/18 px-2.5 py-0.5 text-[10.5px] font-bold text-orange-700 dark:text-orange-300"
-                                    >
-                                      ! {shortDay} Overdue
-                                    </span>
-                                  );
-                                }
-                                if (entry.isUpNext) {
-                                  return (
-                                    <span
-                                      key={entry.slot.id}
-                                      className="tabular-nums inline-flex items-center gap-1 rounded-full border border-cyan-400/55 bg-cyan-500/15 px-2.5 py-0.5 text-[10.5px] font-bold text-blue-700 dark:text-cyan-300"
-                                    >
-                                      🔥 Next: {shortDay} · {formatTime12h(entry.slot.startTime)}
-                                    </span>
-                                  );
-                                }
-                                return (
+                        {/* Multi-Day Series Progress Bar + Clean Day Strip */}
+                        {(() => {
+                          const plannedDaysCount = Math.max(
+                            1,
+                            task.plannedDays ?? 1,
+                            totalPlanSessions,
+                          );
+                          if (plannedDaysCount <= 1 && totalPlanSessions === 0) return null;
+                          const dayItems = Array.from({ length: plannedDaysCount }, (_, i) => {
+                            const dayNum = i + 1;
+                            const matchedSlot =
+                              st.timeline.find((e) => e.slot.seriesDayIndex === dayNum) ??
+                              st.timeline[i];
+                            return { dayNum, entry: matchedSlot };
+                          });
+                          return (
+                            <div className="mt-2.5 space-y-1.5">
+                              <div
+                                className="grid gap-1"
+                                style={{
+                                  gridTemplateColumns: `repeat(${Math.min(10, plannedDaysCount)}, minmax(0, 1fr))`,
+                                }}
+                              >
+                                {dayItems.map(({ dayNum, entry }) => (
+                                  <div
+                                    key={`seg-${task.id}-${dayNum}`}
+                                    className={`h-1.5 rounded-full ${
+                                      entry?.status === 'completed'
+                                        ? 'bg-emerald-500'
+                                        : entry?.status === 'partial'
+                                          ? 'bg-amber-400'
+                                          : entry?.status === 'overdue'
+                                            ? 'bg-orange-500/85'
+                                            : entry?.isUpNext
+                                              ? 'bg-cyan-400'
+                                              : entry
+                                                ? 'bg-blue-500/55 dark:bg-sky-300/45'
+                                                : 'bg-blue-500/15 dark:bg-sky-300/15'
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                                {dayItems.slice(0, 6).map(({ dayNum, entry }) => (
                                   <span
-                                    key={entry.slot.id}
-                                    className="tabular-nums inline-flex items-center gap-1 rounded-full bg-white/45 px-2.5 py-0.5 text-[10.5px] font-medium text-[#0B234A]/75 dark:bg-sky-300/10 dark:text-sky-200/80"
+                                    key={`lbl-${task.id}-${dayNum}`}
+                                    className={`tabular-nums font-semibold ${
+                                      entry?.status === 'completed'
+                                        ? 'text-emerald-700 dark:text-emerald-300'
+                                        : entry?.status === 'overdue'
+                                          ? 'text-orange-700 dark:text-orange-300'
+                                          : entry?.isUpNext
+                                            ? 'text-blue-700 dark:text-cyan-300'
+                                            : entry
+                                              ? 'text-[#0B234A]/80 dark:text-sky-100/85'
+                                              : 'text-[#0B234A]/50 dark:text-sky-200/55'
+                                    }`}
                                   >
-                                    {shortDay} · {formatTime12h(entry.slot.startTime)}
+                                    {entry?.status === 'completed' ? '✓ ' : ''}Day {dayNum}
+                                    {entry
+                                      ? ` (${formatShortDateISO(entry.dateISO)})`
+                                      : ''}
                                   </span>
-                                );
-                              })}
+                                ))}
+                                {dayItems.length > 6 && (
+                                  <span className="tabular-nums text-[#0B234A]/60 dark:text-sky-200/65">
+                                    +{dayItems.length - 6} more
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {totalSub > 0 && (
                           <div className="mt-2.5">
@@ -1477,113 +1542,40 @@ export const PlannerView = memo(function PlannerView({
       )}
       </div>
 
-      {/* Create New Study Task / Class Homework Modal */}
+      {/* Create Series Modal (Name, Subject, Task Type, Planned Days, Optional Deadline, Manual/Auto) */}
       <CrystalSheet
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         maxWidthClass="max-w-lg"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {newKind === 'homework' ? 'Log Class Homework' : 'New Study Task'}
-          </h2>
+          <div>
+            <h2 className="text-lg font-semibold">Create Study Series</h2>
+            <p className="text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
+              Plan multi-day work and add day-specific tasks inside once created
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => setCreateOpen(false)}
-            aria-label="Close new task modal"
+            aria-label="Close create series modal"
             className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full transition-transform duration-100 active:scale-90"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="ios-glass-control mt-3 grid grid-cols-2 gap-1 rounded-full p-1">
-          {(
-            [
-              { id: 'task', label: 'Study Task' },
-              { id: 'homework', label: 'Class Homework' },
-            ] as const
-          ).map((opt) => {
-            const active = newKind === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  haptics.tick();
-                  setNewKind(opt.id);
-                  if (opt.id === 'homework' && !newDeadlineISO) {
-                    setNewDeadlineISO(addDaysISO(todayISO, 5));
-                  }
-                }}
-                className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors ${
-                  active
-                    ? opt.id === 'homework'
-                      ? 'bg-amber-500 text-white shadow-sm'
-                      : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-
         <div className="mt-3.5 space-y-3.5">
-          {newKind === 'homework' && classOptions.length > 0 && (
-            <div>
-              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                From Class (Auto-sets Subject &amp; Due Date)
-              </label>
-              <select
-                value={newSourceClassSlotId}
-                onChange={(e) => {
-                  const slotId = e.target.value;
-                  setNewSourceClassSlotId(slotId);
-                  const picked = classOptions.find((c) => c.id === slotId);
-                  if (picked) {
-                    haptics.tick();
-                    setNewSourceClassTitle(picked.label);
-                    setNewSubject(picked.subject);
-                    setNewUnitId('');
-                    setNewDeadlineISO(computeDueBeforeClassISO(picked.day));
-                  } else {
-                    setNewSourceClassTitle('');
-                  }
-                }}
-                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
-              >
-                <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
-                  Any / General Class Homework
-                </option>
-                {classOptions.map((c) => (
-                  <option
-                    key={c.id}
-                    value={c.id}
-                    className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
-                  >
-                    {SUBJECT_META[c.subject].short} · {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              {newKind === 'homework' ? 'Homework Title / Questions' : 'Task Title'}
+              Series Name
             </label>
             <input
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder={
-                newKind === 'homework'
-                  ? 'e.g., Organic Ex. 4.2 Q1–25 & Tute Worksheet'
-                  : 'e.g., Unit 03 Oscillations Past Papers'
-              }
-              className="ios-glass-control mt-1 min-h-[46px] w-full rounded-full px-4 text-sm placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+              placeholder="e.g., physics class homework, Unit 4 Genetics, Wave Mechanics..."
+              className="ios-glass-control mt-1 min-h-[46px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
             />
           </div>
 
@@ -1619,64 +1611,161 @@ export const PlannerView = memo(function PlannerView({
 
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Syllabus Unit (Optional)
+              Task Type
             </label>
-            <select
-              value={newUnitId}
-              onChange={(e) => {
-                const val = e.target.value;
-                setNewUnitId(val);
-                if (val && !newTitle.trim()) {
-                  const u = findSyllabusUnit(val);
-                  if (u) setNewTitle(`Cover ${u.code}: ${u.title}`);
-                }
-              }}
-              className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
-            >
-              <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
-                General / Multi-Unit Task
-              </option>
-              {SYLLABUS_UNITS[newSubject].map((u) => (
-                <option
-                  key={u.id}
-                  value={u.id}
-                  className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
-                >
-                  {u.code}: {u.title}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Importance (How quick to finish)
-            </label>
-            <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
-              {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
-                <button
-                  key={imp}
-                  type="button"
-                  onClick={() => {
-                    haptics.tick();
-                    setNewImportance(imp);
-                  }}
-                  className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors duration-150 ${
-                    newImportance === imp
-                      ? IMPORTANCE_META[imp].activeClass
-                      : IMPORTANCE_META[imp].text
-                  }`}
-                >
-                  {IMPORTANCE_META[imp].short}
-                </button>
-              ))}
+            <div className="ios-glass-control mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
+              {(
+                [
+                  { id: 'task', label: 'Unit Covering' },
+                  { id: 'homework', label: 'Homework' },
+                  { id: 'missed', label: 'Missed' },
+                ] as const
+              ).map((opt) => {
+                const active = newKind === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setNewKind(opt.id);
+                    }}
+                    className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? opt.id === 'homework'
+                          ? 'bg-amber-500 text-white shadow-sm'
+                          : opt.id === 'missed'
+                            ? 'bg-orange-500 text-white shadow-sm'
+                            : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                        : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
+          {newKind === 'homework' && classOptions.length > 0 ? (
+            <div>
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                From Class (Optional)
+              </label>
+              <select
+                value={newSourceClassSlotId}
+                onChange={(e) => {
+                  const slotId = e.target.value;
+                  setNewSourceClassSlotId(slotId);
+                  const picked = classOptions.find((c) => c.id === slotId);
+                  if (picked) {
+                    haptics.tick();
+                    setNewSourceClassTitle(picked.label);
+                    setNewSubject(picked.subject);
+                    setNewUnitId('');
+                    setNewDeadlineISO(computeDueBeforeClassISO(picked.day));
+                  } else {
+                    setNewSourceClassTitle('');
+                  }
+                }}
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+              >
+                <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                  Any / General Class Homework
+                </option>
+                {classOptions.map((c) => (
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                  >
+                    {SUBJECT_META[c.subject].short} · {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Syllabus Unit (Optional)
+              </label>
+              <select
+                value={newUnitId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewUnitId(val);
+                  if (val && !newTitle.trim()) {
+                    const u = findSyllabusUnit(val);
+                    if (u) setNewTitle(`${u.code}: ${u.title}`);
+                  }
+                }}
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+              >
+                <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                  General / Custom Topic
+                </option>
+                {SYLLABUS_UNITS[newSubject].map((u) => (
+                  <option
+                    key={u.id}
+                    value={u.id}
+                    className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                  >
+                    {u.code}: {u.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Planned Days */}
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Planned Days
+              </label>
+              <span className="tabular-nums text-xs font-bold text-blue-700 dark:text-cyan-300">
+                {newPlannedDays} {newPlannedDays === 1 ? 'Day' : 'Days'} (Day 1–Day {newPlannedDays})
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <div className="ios-glass-control grid flex-1 grid-cols-5 gap-1 rounded-full p-1">
+                {[1, 2, 3, 4, 5].map((dCount) => (
+                  <button
+                    key={dCount}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setNewPlannedDays(dCount);
+                    }}
+                    className={`tabular-nums min-h-[34px] rounded-full text-xs font-semibold transition-colors ${
+                      newPlannedDays === dCount
+                        ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                        : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                    }`}
+                  >
+                    {dCount}d
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={21}
+                value={newPlannedDays}
+                onChange={(e) =>
+                  setNewPlannedDays(Math.max(1, Math.min(21, Math.round(Number(e.target.value) || 1))))
+                }
+                aria-label="Custom planned days"
+                className="ios-glass-control tabular-nums min-h-[42px] w-16 rounded-full px-2 text-center text-xs font-bold focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Optional Deadline with explicit No Deadline option */}
           <div>
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Deadline (Optional · guides Gap Scanner)
+                Deadline (Optional)
               </label>
               {newDeadlineISO && (
                 <button
@@ -1684,11 +1773,25 @@ export const PlannerView = memo(function PlannerView({
                   onClick={() => setNewDeadlineISO('')}
                   className="text-[11px] font-semibold text-orange-600 dark:text-orange-300"
                 >
-                  Clear
+                  Clear deadline
                 </button>
               )}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tick();
+                  setNewDeadlineISO('');
+                }}
+                className={`min-h-[34px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                  !newDeadlineISO
+                    ? 'bg-blue-600 text-white dark:bg-blue-500'
+                    : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100'
+                }`}
+              >
+                No Deadline
+              </button>
               {[
                 { label: 'Today', days: 0 },
                 { label: 'Tomorrow', days: 1 },
@@ -1705,7 +1808,7 @@ export const PlannerView = memo(function PlannerView({
                       haptics.tick();
                       setNewDeadlineISO(iso);
                     }}
-                    className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
                       active
                         ? 'bg-blue-600 text-white dark:bg-blue-500'
                         : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100'
@@ -1725,10 +1828,11 @@ export const PlannerView = memo(function PlannerView({
             </div>
           </div>
 
+          {/* Session Length & Priority */}
           <div>
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Session Length (30m to any length)
+                Time per Day
               </label>
               {(() => {
                 const est = computeTaskReward({
@@ -1737,7 +1841,7 @@ export const PlannerView = memo(function PlannerView({
                 });
                 return (
                   <span className="tabular-nums text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                    +{est.xp} XP · +{est.cry}💎
+                    +{est.xp} XP wrap-up
                   </span>
                 );
               })()}
@@ -1764,28 +1868,53 @@ export const PlannerView = memo(function PlannerView({
                 );
               })}
             </div>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
-                Custom minutes (e.g. 150, 240, 300+)
-              </span>
-              <input
-                type="number"
-                min={15}
-                step={15}
-                value={newSessionMins}
-                onChange={(e) => {
-                  const val = Math.max(15, Math.round(Number(e.target.value) || 30));
-                  setNewSessionMins(val);
-                }}
-                aria-label="Custom task minutes"
-                className="ios-glass-control tabular-nums min-h-[34px] w-24 rounded-full px-3 text-center text-xs font-bold text-[#07142B] focus:outline-none dark:text-white"
-              />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Priority
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
+                  <button
+                    key={imp}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setNewImportance(imp);
+                    }}
+                    className={`min-h-[32px] rounded-full text-[10.5px] font-semibold transition-colors duration-150 ${
+                      newImportance === imp
+                        ? IMPORTANCE_META[imp].activeClass
+                        : IMPORTANCE_META[imp].text
+                    }`}
+                  >
+                    {IMPORTANCE_META[imp].short}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-end">
+              <div className="ios-glass-control flex min-h-[42px] w-full items-center justify-between rounded-full px-3.5 text-xs font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>Lock Phone</span>
+                </span>
+                <LiquidSwitch
+                  checked={newAutoBlock}
+                  onToggle={() => setNewAutoBlock((v) => !v)}
+                  ariaLabel="Toggle Lock Phone default"
+                  activeColorClass="bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                />
+              </div>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Sub-Items / Papers Checklist (Optional)
+              Quick Backlog Items (Optional · you can also add tasks inside each Day)
             </label>
             <div className="mt-1 flex gap-2">
               <input
@@ -1798,7 +1927,7 @@ export const PlannerView = memo(function PlannerView({
                     handleAddDraftChecklist();
                   }
                 }}
-                placeholder="e.g., 2019 Essay & MCQ"
+                placeholder="e.g., question 10, essay paper, revise"
                 className="ios-glass-control min-h-[42px] flex-1 rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
               />
               <button
@@ -1832,45 +1961,6 @@ export const PlannerView = memo(function PlannerView({
               </div>
             )}
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Target Hours (Blank = Ongoing)
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="0.5"
-                value={newTargetHours}
-                onChange={(e) => setNewTargetHours(e.target.value)}
-                placeholder="Ongoing"
-                className="ios-glass-control tabular-nums mt-1 min-h-[42px] w-full rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
-              />
-            </div>
-            <div className="flex items-end">
-              <div className="ios-glass-control flex min-h-[42px] w-full items-center justify-between rounded-full px-3.5 text-xs font-medium">
-                <span className="inline-flex items-center gap-1.5">
-                  <Lock className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>Lock Phone</span>
-                </span>
-                <LiquidSwitch
-                  checked={newAutoBlock}
-                  onToggle={() => setNewAutoBlock((v) => !v)}
-                  ariaLabel="Toggle Lock Phone default"
-                  activeColorClass="bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
-                />
-              </div>
-            </div>
-          </div>
-
-          <textarea
-            rows={2}
-            value={newNotes}
-            onChange={(e) => setNewNotes(e.target.value)}
-            placeholder="Notes, weak areas, or page numbers..."
-            className="ios-glass-control w-full rounded-[24px] px-4 py-3 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
-          />
         </div>
 
         <div className="mt-5 grid grid-cols-3 gap-2">
@@ -1897,15 +1987,17 @@ export const PlannerView = memo(function PlannerView({
             className={`min-h-[48px] rounded-full px-3 text-xs font-semibold text-white shadow-lg transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
               newKind === 'homework'
                 ? 'bg-amber-500 shadow-amber-500/25'
-                : 'bg-blue-600 shadow-blue-600/25 dark:bg-blue-500'
+                : newKind === 'missed'
+                  ? 'bg-orange-500 shadow-orange-500/25'
+                  : 'bg-blue-600 shadow-blue-600/25 dark:bg-blue-500'
             }`}
           >
-            Auto Suggest
+            {newPlannedDays > 1 ? `Auto ${newPlannedDays}d` : 'Auto Slots'}
           </button>
         </div>
       </CrystalSheet>
 
-      {/* Big Full-Screen Motivational Unit Plan Overlay */}
+      {/* Slick Full-Screen Series Studio Overlay */}
       <UnitPlanOverlay
         task={inspectTask}
         stats={inspectTask ? statsById[inspectTask.id] ?? null : null}
@@ -1919,8 +2011,21 @@ export const PlannerView = memo(function PlannerView({
         onClose={() => setInspectTaskId(null)}
         onUpdateTask={onUpdateTask}
         onDeleteTask={onDeleteTask}
-        onSuggestSlot={(targetTask) => openSuggesterForTask(targetTask, undefined, 'auto')}
-        onManualSlot={(targetTask) => openSuggesterForTask(targetTask, undefined, 'manual')}
+        onSuggestSlot={(targetTask, dayIdx) =>
+          openSuggesterForTask(targetTask, undefined, 'auto', dayIdx)
+        }
+        onManualSlot={(targetTask, dayIdx) =>
+          openSuggesterForTask(targetTask, undefined, 'manual', dayIdx)
+        }
+        onSuggestAllOpenDays={(targetTask, openIndices) =>
+          openSuggesterForTask(
+            targetTask,
+            undefined,
+            'auto',
+            openIndices[0],
+            openIndices.length > 1 ? openIndices : undefined,
+          )
+        }
         onToggleLinkedSlotComplete={onToggleLinkedSlotComplete}
         onOpenPartialModal={(slot, currentLoggedMins) => {
           setPartialMinsDraft(currentLoggedMins);

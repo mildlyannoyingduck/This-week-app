@@ -26,6 +26,7 @@ import {
   isSlotActiveOnDate,
   minutesToHHMM,
   resolveFridayModeForWeek,
+  suggestMultiDaySeriesSlots,
   suggestSlotsForTask,
 } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
@@ -42,6 +43,8 @@ export interface SmartSlotPickerPayload {
   badgeLabel?: string;
   subtitleNote?: string;
   initialMode?: 'auto' | 'manual';
+  seriesDayIndex?: number;
+  batchDayIndices?: number[];
 }
 
 interface SmartSlotPickerSheetProps {
@@ -51,6 +54,7 @@ interface SmartSlotPickerSheetProps {
   fridayAnchor: FridayAnchor;
   fridayOverrides: FridayWeekOverrides;
   onConfirmSlot: (suggestion: SlotSuggestion) => void;
+  onConfirmBatchSlots?: (suggestions: SlotSuggestion[]) => void;
   onClose: () => void;
 }
 
@@ -61,6 +65,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   fridayAnchor,
   fridayOverrides,
   onConfirmSlot,
+  onConfirmBatchSlots,
   onClose,
 }: SmartSlotPickerSheetProps) {
   const todayISO = getTodayISO();
@@ -132,6 +137,45 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     scanSpin,
   ]);
 
+  const isBatchAutoMode = Boolean(
+    target?.batchDayIndices && target.batchDayIndices.length > 1 && onConfirmBatchSlots,
+  );
+
+  const batchSuggestions = useMemo(() => {
+    if (!open || !target || !isBatchAutoMode || !target.batchDayIndices) return [];
+    const targetDays = getWeekDaysForOffset(weekOffset, new Date());
+    const fridayMode = resolveFridayModeForWeek(
+      targetDays[0]?.dateISO ?? todayISO,
+      fridayAnchor,
+      fridayOverrides,
+    );
+    return suggestMultiDaySeriesSlots({
+      slots,
+      subject: target.subject,
+      dayCount: target.batchDayIndices.length,
+      dayIndices: target.batchDayIndices,
+      durationMins: durMins,
+      timePreference: timePref,
+      autoBlockDefault: target.autoBlockDefault ?? true,
+      fridayWeekMode: fridayMode,
+      fridayAnchor,
+      fridayOverrides,
+      deadlineISO: target.deadlineISO,
+      importance: target.importance,
+    });
+  }, [
+    open,
+    target,
+    isBatchAutoMode,
+    weekOffset,
+    todayISO,
+    fridayAnchor,
+    fridayOverrides,
+    slots,
+    durMins,
+    timePref,
+  ]);
+
   const manualConflictLabels = useMemo(() => {
     if (!open || mode !== 'manual' || !manualDateISO) return [];
     const sMin = toMinutes(manualStart);
@@ -161,6 +205,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   if (!target) return null;
   const subj = SUBJECT_META[target.subject];
   const selectedSug = suggestions[pickedIdx] ?? suggestions[0] ?? null;
+  const effectiveSeriesDayIndex = target.seriesDayIndex ?? target.batchDayIndices?.[0];
 
   const manualDur = getDurationMinutes(manualStart, manualEnd);
   const manualValid = manualDur > 0 && Boolean(manualDateISO);
@@ -177,6 +222,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       durationMins: manualDur,
       reason: target.subtitleNote ?? 'Scheduled manually',
       autoBlock: manualAutoBlock,
+      seriesDayIndex: effectiveSeriesDayIndex,
     };
     haptics.success();
     onConfirmSlot(sug);
@@ -332,86 +378,152 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             </div>
           </div>
 
-          {/* Suggested Windows List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                Best Open Windows
-              </p>
+          {/* Suggested Windows List (Single Day OR Multi-Day Series Batch) */}
+          {isBatchAutoMode ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-[#07142B] dark:text-white">
+                  Auto-Planned {target.batchDayIndices?.length}-Day Series
+                </p>
+                <span className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
+                  {batchSuggestions.length} days matched
+                </span>
+              </div>
+
+              {batchSuggestions.length === 0 ? (
+                <div className="ios-glass-control rounded-[20px] p-4 text-center text-xs text-[#0B234A]/75 dark:text-sky-200/80">
+                  No open {formatDuration(durMins)} gaps found across the next 2 weeks. Try a shorter duration or Pick Date &amp; Time.
+                </div>
+              ) : (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                  {batchSuggestions.map((sug, idx) => {
+                    const dayNum = sug.seriesDayIndex ?? idx + 1;
+                    return (
+                      <div
+                        key={sug.id}
+                        className="ios-glass-control flex items-center justify-between gap-3 rounded-[18px] px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="tabular-nums text-xs font-bold text-[#07142B] dark:text-white">
+                            Day {dayNum} · {sug.day} {sug.dateISO ? formatShortDateISO(sug.dateISO) : ''}
+                          </p>
+                          <p className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
+                            {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          Free Gap
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               <button
                 type="button"
+                disabled={batchSuggestions.length === 0}
                 onClick={() => {
-                  haptics.tick();
-                  setScanSpin((c) => c + 1);
-                  setPickedIdx(0);
+                  if (batchSuggestions.length === 0 || !onConfirmBatchSlots) return;
+                  haptics.success();
+                  onConfirmBatchSlots(batchSuggestions);
                 }}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-cyan-300"
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
               >
-                <RefreshCw className="h-3 w-3" />
-                <span>Shuffle options</span>
+                <Sparkles className="h-4 w-4" />
+                <span>Schedule All {batchSuggestions.length} Series Days</span>
               </button>
             </div>
-
-            {suggestions.length === 0 ? (
-              <div className="ios-glass-control rounded-[20px] p-4 text-center text-xs text-[#0B234A]/75 dark:text-sky-200/80">
-                No clean {formatDuration(durMins)} gap found in this week. Try shorter duration or Pick Date &amp; Time.
-              </div>
-            ) : (
-              suggestions.slice(0, 4).map((sug, idx) => {
-                const isSelected = idx === pickedIdx;
-                return (
+          ) : (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-[#07142B] dark:text-white">
+                    {effectiveSeriesDayIndex ? `Best Open Windows · Day ${effectiveSeriesDayIndex}` : 'Best Open Windows'}
+                  </p>
                   <button
-                    key={sug.id}
                     type="button"
                     onClick={() => {
                       haptics.tick();
-                      setPickedIdx(idx);
+                      setScanSpin((c) => c + 1);
+                      setPickedIdx(0);
                     }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-[20px] border p-3 text-left transition-colors ${
-                      isSelected
-                        ? 'border-blue-500 bg-blue-500/15 dark:border-cyan-300 dark:bg-cyan-400/15'
-                        : 'ios-glass-control border-transparent'
-                    }`}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-cyan-300"
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#07142B] dark:text-white">
-                        {sug.day} · {sug.dateISO ? formatShortDateISO(sug.dateISO) : 'This week'}
-                      </p>
-                      <p className="tabular-nums mt-0.5 text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
-                        {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
-                      </p>
-                      <p className="mt-0.5 truncate text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
-                        {sug.reason}
-                      </p>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                        isSelected
-                          ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
-                          : 'bg-blue-500/12 text-blue-700 dark:text-sky-200'
-                      }`}
-                    >
-                      {isSelected ? 'Selected' : 'Pick'}
-                    </span>
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Shuffle options</span>
                   </button>
-                );
-              })
-            )}
-          </div>
+                </div>
 
-          <button
-            type="button"
-            disabled={!selectedSug}
-            onClick={() => {
-              if (!selectedSug) return;
-              haptics.success();
-              onConfirmSlot(selectedSug);
-            }}
-            className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Confirm &amp; Schedule Slot</span>
-          </button>
+                {suggestions.length === 0 ? (
+                  <div className="ios-glass-control rounded-[20px] p-4 text-center text-xs text-[#0B234A]/75 dark:text-sky-200/80">
+                    No clean {formatDuration(durMins)} gap found in this week. Try shorter duration or Pick Date &amp; Time.
+                  </div>
+                ) : (
+                  suggestions.slice(0, 4).map((sug, idx) => {
+                    const isSelected = idx === pickedIdx;
+                    return (
+                      <button
+                        key={sug.id}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setPickedIdx(idx);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 rounded-[20px] border p-3 text-left transition-colors ${
+                          isSelected
+                            ? 'border-blue-500 bg-blue-500/15 dark:border-cyan-300 dark:bg-cyan-400/15'
+                            : 'ios-glass-control border-transparent'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#07142B] dark:text-white">
+                            {sug.day} · {sug.dateISO ? formatShortDateISO(sug.dateISO) : 'This week'}
+                          </p>
+                          <p className="tabular-nums mt-0.5 text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
+                            {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
+                          </p>
+                          <p className="mt-0.5 truncate text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
+                            {sug.reason}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                            isSelected
+                              ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                              : 'bg-blue-500/12 text-blue-700 dark:text-sky-200'
+                          }`}
+                        >
+                          {isSelected ? 'Selected' : 'Pick'}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={!selectedSug}
+                onClick={() => {
+                  if (!selectedSug) return;
+                  haptics.success();
+                  onConfirmSlot({
+                    ...selectedSug,
+                    seriesDayIndex: effectiveSeriesDayIndex,
+                  });
+                }}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {effectiveSeriesDayIndex
+                    ? `Confirm & Schedule Day ${effectiveSeriesDayIndex}`
+                    : 'Confirm & Schedule Slot'}
+                </span>
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="mt-3 space-y-3">

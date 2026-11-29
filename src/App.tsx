@@ -280,6 +280,7 @@ export default function App() {
   const [slotPickerState, setSlotPickerState] = useState<{
     payload: SmartSlotPickerPayload;
     onConfirm: (sug: SlotSuggestion) => void;
+    onConfirmBatch?: (sugs: SlotSuggestion[]) => void;
   } | null>(null);
   const [leagueBanner, setLeagueBanner] = useState<{
     text: string;
@@ -1853,12 +1854,19 @@ export default function App() {
   const handleApproveSuggestedSlot = useCallback(
     (task: StudyTask, sug: SlotSuggestion) => {
       const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
-      const fallbackSubtitle =
+      const totalDays = Math.max(1, task.plannedDays ?? 1, sug.seriesDayIndex ?? 1);
+      const dayTag = sug.seriesDayIndex ? `Day ${sug.seriesDayIndex}/${totalDays}` : '';
+      const kindFallback =
         task.kind === 'homework'
           ? task.sourceClassTitle
             ? `Homework · ${task.sourceClassTitle}`
             : 'Class Homework'
-          : sug.reason;
+          : task.kind === 'missed'
+            ? task.sourceClassTitle
+              ? `Missed · ${task.sourceClassTitle}`
+              : 'Missed Catch-Up'
+            : sug.reason;
+      const fallbackSubtitle = dayTag ? `${dayTag} · ${kindFallback}` : kindFallback;
       const newSlot: TimetableSlot = {
         id: `slot-task-${Date.now()}`,
         day: sug.day,
@@ -1870,17 +1878,71 @@ export default function App() {
         unitId: task.unitId,
         title: task.title,
         subtitle:
-          task.kind === 'homework' && sug.reason === 'Scheduled manually'
+          sug.seriesDayIndex && sug.reason === 'Scheduled manually'
             ? fallbackSubtitle
-            : sug.reason || fallbackSubtitle,
+            : task.kind === 'homework' && sug.reason === 'Scheduled manually'
+              ? fallbackSubtitle
+              : sug.reason
+                ? dayTag && !sug.reason.includes(`Day ${sug.seriesDayIndex}`)
+                  ? `${dayTag} · ${sug.reason}`
+                  : sug.reason
+                : fallbackSubtitle,
         autoBlock: sug.autoBlock,
         mode: 'online',
         travelBeforeMins: 0,
         travelAfterMins: 0,
         linkedTaskId: task.id,
         revisionStage: sug.revisionStage,
+        seriesDayIndex: sug.seriesDayIndex,
       };
       setSlots((prev) => [...prev, newSlot]);
+    },
+    [resolveDateISOForSlotDay],
+  );
+
+  const handleApproveSuggestedSlotsBatch = useCallback(
+    (task: StudyTask, suggestions: SlotSuggestion[]) => {
+      if (suggestions.length === 0) return;
+      const baseTs = Date.now();
+      const totalDays = Math.max(
+        1,
+        task.plannedDays ?? 1,
+        ...suggestions.map((s, i) => s.seriesDayIndex ?? i + 1),
+      );
+      const newSlots: TimetableSlot[] = suggestions.map((sug, idx) => {
+        const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
+        const dayNum = sug.seriesDayIndex ?? idx + 1;
+        const kindLabel =
+          task.kind === 'homework'
+            ? task.sourceClassTitle
+              ? `Homework · ${task.sourceClassTitle}`
+              : 'Class Homework'
+            : task.kind === 'missed'
+              ? task.sourceClassTitle
+                ? `Missed · ${task.sourceClassTitle}`
+                : 'Missed Catch-Up'
+              : 'Series';
+        return {
+          id: `slot-task-${baseTs}-${idx}`,
+          day: sug.day,
+          specificDateISO: targetDate,
+          startTime: sug.startTime,
+          endTime: sug.endTime,
+          category: 'self-study',
+          subject: task.subject,
+          unitId: task.unitId,
+          title: task.title,
+          subtitle: `Day ${dayNum}/${totalDays} · ${kindLabel}`,
+          autoBlock: sug.autoBlock,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: task.id,
+          revisionStage: sug.revisionStage,
+          seriesDayIndex: dayNum,
+        };
+      });
+      setSlots((prev) => [...prev, ...newSlots]);
     },
     [resolveDateISOForSlotDay],
   );
@@ -2840,13 +2902,23 @@ export default function App() {
   }, [pendingCheckInQueue]);
 
   const handleRequestSlotPicker = useCallback(
-    (payload: SmartSlotPickerPayload, onConfirm: (sug: SlotSuggestion) => void) => {
+    (
+      payload: SmartSlotPickerPayload,
+      onConfirm: (sug: SlotSuggestion) => void,
+      onConfirmBatch?: (sugs: SlotSuggestion[]) => void,
+    ) => {
       setSlotPickerState({
         payload,
         onConfirm: (sug) => {
           onConfirm(sug);
           setSlotPickerState(null);
         },
+        onConfirmBatch: onConfirmBatch
+          ? (sugs) => {
+              onConfirmBatch(sugs);
+              setSlotPickerState(null);
+            }
+          : undefined,
       });
     },
     [],
@@ -3388,6 +3460,7 @@ export default function App() {
           {activeTab === 'timetable' && (
             <TimetableView
               slots={slots}
+              tasks={tasks}
               missedItems={missedItems}
               weekOffset={weekOffset}
               onChangeWeekOffset={setWeekOffset}
@@ -3431,6 +3504,7 @@ export default function App() {
               onDeleteTask={handleDeleteTask}
               onReorderTasks={handleReorderTasks}
               onApproveSuggestedSlot={handleApproveSuggestedSlot}
+              onApproveSuggestedSlotsBatch={handleApproveSuggestedSlotsBatch}
               onRequestSlotPicker={handleRequestSlotPicker}
               onToggleLinkedSlotComplete={handleToggleLinkedSlotComplete}
               onMarkLinkedSlotIncomplete={handleMarkLinkedSlotIncomplete}
@@ -3685,6 +3759,7 @@ export default function App() {
             fridayAnchor={fridayAnchor}
             fridayOverrides={fridayOverrides}
             onConfirmSlot={slotPickerState.onConfirm}
+            onConfirmBatchSlots={slotPickerState.onConfirmBatch}
             onClose={() => setSlotPickerState(null)}
           />
         )}

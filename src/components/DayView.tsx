@@ -750,6 +750,16 @@ export const DayView = memo(function DayView({
     for (const t of tasks) {
       if (t.status !== 'active' || !t.deadlineISO) continue;
       const diff = diffDaysISO(todayISO, t.deadlineISO);
+      const badgeLabel =
+        t.kind === 'paper-review'
+          ? 'Paper Review'
+          : t.kind === 'homework'
+            ? 'Homework'
+            : t.kind === 'missed'
+              ? 'Missed Catch-Up'
+              : t.unitId
+                ? 'Unit Series'
+                : 'Series';
       list.push({
         id: t.id,
         kind: t.kind === 'paper-review' ? 'review' : 'task',
@@ -759,7 +769,7 @@ export const DayView = memo(function DayView({
         relativeLabel: formatDeadlineRelative(t.deadlineISO, todayISO) ?? t.deadlineISO,
         isOverdue: diff < 0,
         isDueToday: diff === 0,
-        badgeLabel: t.kind === 'paper-review' ? 'Paper Review' : 'Task',
+        badgeLabel,
       });
     }
 
@@ -2116,6 +2126,60 @@ export const DayView = memo(function DayView({
                       const isInc = todayIncompleteIds.includes(slot.id);
                       const meta = getSlotVisualMeta(slot);
                       const checkCls = getSlotCheckStyle(slot, isDone);
+                      const linkedTask = slot.linkedTaskId
+                        ? tasks.find((t) => t.id === slot.linkedTaskId)
+                        : undefined;
+                      const seriesDayNum = linkedTask
+                        ? slot.seriesDayIndex ??
+                          Math.max(
+                            1,
+                            slots
+                              .filter((s) => s.linkedTaskId === linkedTask.id)
+                              .sort((a, b) =>
+                                (a.specificDateISO ?? '9999-12-31').localeCompare(
+                                  b.specificDateISO ?? '9999-12-31',
+                                ),
+                              )
+                              .findIndex((s) => s.id === slot.id) + 1,
+                          )
+                        : undefined;
+                      const seriesTotalDays = linkedTask
+                        ? Math.max(1, linkedTask.plannedDays ?? 1, seriesDayNum ?? 1)
+                        : undefined;
+                      const dayTasks =
+                        linkedTask && seriesDayNum
+                          ? (linkedTask.checklist ?? []).filter(
+                              (c) => c.dayIndex === seriesDayNum,
+                            )
+                          : [];
+                      const dayTasksDone = dayTasks.filter((c) => c.done).length;
+
+                      const contentNode = (
+                        <>
+                          <p
+                            className={`truncate text-xs font-semibold text-[#07142B] dark:text-white ${
+                              isDone ? 'line-through opacity-75' : ''
+                            }`}
+                          >
+                            {slot.title}
+                          </p>
+                          <p className="truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
+                            <span className={`font-bold ${meta.text}`}>{meta.short}</span>
+                            {linkedTask && seriesDayNum && seriesTotalDays
+                              ? ` · Day ${seriesDayNum}/${seriesTotalDays}`
+                              : ''}
+                            {' · '}
+                            {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
+                            {dayTasks.length > 0
+                              ? ` · ${dayTasksDone}/${dayTasks.length} tasks`
+                              : ''}
+                            {isInc &&
+                              !isDone &&
+                              ` · Split (${formatDuration(todayLoggedBySlot[slot.id] ?? 0)})`}
+                          </p>
+                        </>
+                      );
+
                       return (
                         <div
                           key={`today-slot-${slot.id}`}
@@ -2136,22 +2200,17 @@ export const DayView = memo(function DayView({
                             )}
                           </button>
 
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`truncate text-xs font-semibold text-[#07142B] dark:text-white ${
-                                isDone ? 'line-through opacity-75' : ''
-                              }`}
+                          {linkedTask && onOpenPlannerForTask ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPlannerForTask(linkedTask.id)}
+                              className="min-w-0 flex-1 text-left"
                             >
-                              {slot.title}
-                            </p>
-                            <p className="truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
-                              <span className={`font-bold ${meta.text}`}>{meta.short}</span> ·{' '}
-                              {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
-                              {isInc &&
-                                !isDone &&
-                                ` · Split (${formatDuration(todayLoggedBySlot[slot.id] ?? 0)})`}
-                            </p>
-                          </div>
+                              {contentNode}
+                            </button>
+                          ) : (
+                            <div className="min-w-0 flex-1">{contentNode}</div>
+                          )}
 
                           {rewardPop?.id === slot.id ? (
                             <span className="animate-xp-float shrink-0 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
@@ -2231,7 +2290,16 @@ export const DayView = memo(function DayView({
                             </p>
                             <p className="truncate text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
                               <span className={`font-bold ${meta.text}`}>{meta.short}</span> ·{' '}
-                              {task.kind === 'paper-review' ? 'Paper Review' : 'Planner Task'}
+                              {task.kind === 'paper-review'
+                                ? 'Paper Review'
+                                : task.kind === 'homework'
+                                  ? 'Homework'
+                                  : task.kind === 'missed'
+                                    ? 'Missed Catch-Up'
+                                    : `${Math.max(1, task.plannedDays ?? 1)}d Series`}
+                              {(task.checklist?.length ?? 0) > 0
+                                ? ` · ${task.checklist!.filter((c) => c.done).length}/${task.checklist!.length} tasks`
+                                : ''}
                               {dueRel ? ` · ${dueRel}` : ''}
                             </p>
                           </button>

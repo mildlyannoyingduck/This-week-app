@@ -76,6 +76,7 @@ export interface TimetableSlot {
   travelAfterMins?: number;
   linkedTaskId?: string;
   linkedMissedId?: string;
+  seriesDayIndex?: number;
   unitId?: string;
   revisionStage?: RevisionStage;
   sourceClassSlotId?: string;
@@ -124,6 +125,7 @@ export interface StudyChecklistItem {
   id: string;
   text: string;
   done: boolean;
+  dayIndex?: number; // 1-based Day number inside a Series (Day 1, Day 2...)
 }
 
 export interface StudyTask {
@@ -131,7 +133,8 @@ export interface StudyTask {
   title: string;
   subject: SubjectId;
   unitId?: string;
-  kind: 'task' | 'revision-loop' | 'paper-review' | 'homework';
+  kind: 'task' | 'revision-loop' | 'paper-review' | 'homework' | 'missed';
+  plannedDays?: number;
   sourceClassSlotId?: string;
   sourceClassTitle?: string;
   linkedPaperId?: string;
@@ -176,6 +179,7 @@ export interface SlotSuggestion {
   note?: string;
   deadlineFit?: 'before-deadline' | 'after-deadline' | 'no-deadline';
   dateISO?: string;
+  seriesDayIndex?: number;
 }
 
 export interface WeekPerformance {

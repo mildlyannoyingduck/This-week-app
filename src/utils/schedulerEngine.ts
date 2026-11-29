@@ -642,6 +642,132 @@ export function suggestMultiSessionPlan(options: {
   return plan;
 }
 
+export function suggestMultiDaySeriesSlots(options: {
+  slots: TimetableSlot[];
+  subject: SubjectId;
+  dayCount: number;
+  dayIndices?: number[];
+  durationMins: number;
+  timePreference: TimePreference;
+  autoBlockDefault: boolean;
+  fridayWeekMode?: FridayWeekMode;
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
+  deadlineISO?: string;
+  importance?: TaskImportance;
+  now?: Date;
+}): SlotSuggestion[] {
+  const {
+    slots,
+    durationMins,
+    timePreference,
+    autoBlockDefault,
+    fridayWeekMode = 'bio-week',
+    fridayAnchor,
+    fridayOverrides,
+    deadlineISO,
+    importance = 'medium',
+    now = new Date(),
+  } = options;
+
+  const targetDayIndices =
+    options.dayIndices && options.dayIndices.length > 0
+      ? options.dayIndices
+      : Array.from({ length: Math.max(1, Math.min(14, options.dayCount)) }, (_, i) => i + 1);
+
+  const resolver: FridayWeekResolver = fridayAnchor
+    ? { anchor: fridayAnchor, overrides: fridayOverrides }
+    : fridayWeekMode;
+
+  const todayISO = getTodayISO(now);
+  const currentMin = now.getHours() * 60 + now.getMinutes() + 10;
+  const daysUntilDeadline = deadlineISO ? diffDaysISO(todayISO, deadlineISO) : null;
+
+  // Scan up to 14 consecutive calendar days starting today
+  const extraBusyByDate: Record<string, BusyInterval[]> = {};
+  const usedDates = new Set<string>();
+  const picked: SlotSuggestion[] = [];
+
+  for (let i = 0; i < targetDayIndices.length; i++) {
+    const seriesDayIdx = targetDayIndices[i];
+    const allCands: Array<SlotSuggestion & { _score: number }> = [];
+
+    for (let offset = 0; offset < 14; offset++) {
+      const dateISO = addDaysISO(todayISO, offset);
+      const day = getDayOfWeek(parseISODateLocal(dateISO));
+
+      const activeDaySchedule = slots.filter((s) => {
+        const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
+        return sDay === day && isSlotActiveOnDate(s, resolver, dateISO);
+      });
+
+      const dayCands = findDayCandidates({
+        slots: activeDaySchedule,
+        day,
+        durationMins,
+        pref: timePreference,
+        minStartAfterMin: offset === 0 ? currentMin : 0,
+        extraBusy: extraBusyByDate[dateISO] ?? [],
+        importance,
+        offsetFromToday: offset,
+        daysUntilDeadline,
+      });
+
+      const dateTag = offset === 0 ? 'Today' : `${day} ${formatShortDateISO(dateISO)}`;
+      for (const cand of dayCands) {
+        // Strongly prefer spreading Series days across separate calendar days when available
+        const sameDayPenalty = usedDates.has(dateISO) ? -220 : 0;
+        // Gentle chronological nudge matching Day 1, Day 2, Day 3 progression
+        const prevPickedDate = picked[picked.length - 1]?.dateISO;
+        const chronologicalBonus =
+          prevPickedDate && dateISO > prevPickedDate
+            ? 35
+            : prevPickedDate && dateISO < prevPickedDate
+              ? -90
+              : 0;
+        allCands.push({
+          id: `series-d${seriesDayIdx}-${dateISO}-${cand.startMin}-${Date.now()}`,
+          day,
+          dateISO,
+          startTime: minutesToHHMM(cand.startMin),
+          endTime: minutesToHHMM(cand.endMin),
+          durationMins,
+          reason: `Day ${seriesDayIdx} · ${dateTag} · ${cand.reason}`,
+          autoBlock: autoBlockDefault,
+          deadlineFit: cand.deadlineFit,
+          seriesDayIndex: seriesDayIdx,
+          _score: cand.score + sameDayPenalty + chronologicalBonus,
+        });
+      }
+    }
+
+    if (allCands.length === 0 && timePreference !== 'any') {
+      return suggestMultiDaySeriesSlots({
+        ...options,
+        timePreference: 'any',
+      });
+    }
+
+    allCands.sort((a, b) => b._score - a._score);
+    const best = allCands[0];
+    if (!best) break;
+
+    const { _score: _, ...clean } = best;
+    picked.push(clean);
+    if (clean.dateISO) {
+      usedDates.add(clean.dateISO);
+      const sMin = toMinutes(clean.startTime);
+      const eMin = clean.endTime === '00:00' && sMin > 0 ? 1440 : toMinutes(clean.endTime);
+      extraBusyByDate[clean.dateISO] = [
+        ...(extraBusyByDate[clean.dateISO] ?? []),
+        { startMin: sMin, endMin: eMin, kind: 'slot' },
+      ];
+    }
+  }
+
+  return picked;
+}
+
 export function suggestThreeStepRevisionLoop(options: {
   classSlot: TimetableSlot;
   allSlots: TimetableSlot[];

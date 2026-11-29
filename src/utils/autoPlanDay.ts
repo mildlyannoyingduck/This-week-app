@@ -197,36 +197,45 @@ export function buildAutoPlanForDay(options: {
   // Build candidate study pool
   const pool: CandidateTopic[] = [];
 
-  // 1. Active Planner tasks & saved Class Homework (prioritize deadline <= 3d or not yet scheduled today)
+  // 1. Active Planner Series, Class Homework & Missed Series
   for (const t of tasks) {
     if (t.status !== 'active' || scheduledTaskIdsToday.has(t.id)) continue;
     const isHomework = t.kind === 'homework';
+    const isMissedSeries = t.kind === 'missed';
     const deadlineBonus =
       t.deadlineISO && t.deadlineISO <= targetDateISO
         ? -25
         : t.deadlineISO
-          ? isHomework
+          ? isHomework || isMissedSeries
             ? -6
             : 0
           : 12;
     const hwLabel = t.sourceClassTitle ? `Homework · ${t.sourceClassTitle}` : 'Class Homework';
     pool.push({
       subject: t.subject,
-      title: isHomework ? `HW: ${t.title}` : t.title,
+      title: isHomework ? `HW: ${t.title}` : isMissedSeries ? `Catch Up: ${t.title}` : t.title,
       subtitle: isHomework
         ? t.deadlineISO
           ? `${hwLabel} · Due ${t.deadlineISO}`
           : hwLabel
-        : t.deadlineISO
-          ? `Task deadline · ${t.importance ?? 'medium'} priority`
-          : 'Active unit task',
+        : isMissedSeries
+          ? t.deadlineISO
+            ? `Missed Catch-Up · Due ${t.deadlineISO}`
+            : 'Missed Catch-Up Series'
+          : t.deadlineISO
+            ? `Series deadline · ${t.importance ?? 'medium'} priority`
+            : 'Active study series',
       reason: t.deadlineISO && t.deadlineISO <= targetDateISO
         ? isHomework
           ? 'Homework due today · prioritized first'
-          : 'Due today · prioritized first'
+          : isMissedSeries
+            ? 'Missed catch-up due today'
+            : 'Due today · prioritized first'
         : isHomework
           ? 'Saved class homework'
-          : 'Open active task in Planner',
+          : isMissedSeries
+            ? 'Saved missed catch-up series'
+            : 'Open active series in Planner',
       source: 'task',
       preferredDurationMins: Math.min(120, Math.max(45, t.defaultSessionMins || 60)),
       unitId: t.unitId,
@@ -234,7 +243,7 @@ export function buildAutoPlanForDay(options: {
       priority:
         IMPORTANCE_SCORE[t.importance ?? 'medium'] * 12 +
         deadlineBonus +
-        (isHomework ? -4 : 0) +
+        (isHomework ? -4 : isMissedSeries ? -3 : 0) +
         subjectRankBonus[t.subject],
     });
   }
