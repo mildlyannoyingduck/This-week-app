@@ -281,7 +281,7 @@ export const CountdownView = memo(function CountdownView({
               <div className="flex items-center gap-2">
                 <CalendarCheck2 className="h-4 w-4 text-blue-600 dark:text-cyan-300" />
                 <h2 className="heading-balance text-sm font-semibold text-[#07142B] dark:text-white">
-                  2027 Preparation Horizon
+                  2027 Readiness
                 </h2>
               </div>
               <span className="tabular-nums text-xs font-bold text-blue-700 dark:text-cyan-300">
@@ -292,7 +292,7 @@ export const CountdownView = memo(function CountdownView({
             <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-blue-500/15 p-0.5 dark:bg-sky-300/15">
               <div
                 style={{ width: `${countdown.prepProgressPercent}%` }}
-                className="h-full rounded-full bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-400 transition-[width] duration-500 ease-out"
+                className="liquid-bar h-full rounded-full bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-400"
               />
             </div>
 
@@ -331,7 +331,7 @@ export const CountdownView = memo(function CountdownView({
                     <div className="h-1.5 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                       <div
                         style={{ width: `${Math.max(row.pct, row.covered > 0 ? 4 : 0)}%` }}
-                        className={`h-full rounded-full transition-[width] duration-300 ${meta.bar}`}
+                        className={`liquid-bar h-full rounded-full ${meta.bar}`}
                       />
                     </div>
                   </div>
@@ -392,12 +392,12 @@ export const CountdownView = memo(function CountdownView({
             )}
           </section>
 
-          {/* Galaxy A07 Focus Shield Launchpad Bento */}
+          {/* Focus Shield Launchpad Bento */}
           <section className="ios-glass flex flex-1 flex-col justify-between gap-4 rounded-[34px] p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#07142B] dark:text-white">
-                  Galaxy A07 Focus Shield
+                  Focus Shield
                 </h2>
                 <span
                   className={`text-xs font-semibold ${

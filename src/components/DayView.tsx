@@ -12,6 +12,7 @@ import {
   FileBarChart2,
   Flame,
   Gem,
+  HeartHandshake,
   History,
   Lock,
   PlaySquare,
@@ -108,7 +109,7 @@ import {
   toMinutes,
 } from '../utils/timeUtils';
 import { CrystalHourglassIcon, CrystalWandIcon } from './CrystalIcons';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
 interface DayViewProps {
@@ -144,6 +145,7 @@ interface DayViewProps {
   onOpenMissedPage?: () => void;
   onOpenPapers?: () => void;
   onOpenAutoPlanDay?: () => void;
+  onOpenBounceBack?: () => void;
 }
 
 const SUBJECT_CHECK_STYLE: Record<SubjectId, { checked: string; unchecked: string }> = {
@@ -359,6 +361,7 @@ export const DayView = memo(function DayView({
   onOpenMissedPage,
   onOpenPapers,
   onOpenAutoPlanDay,
+  onOpenBounceBack,
 }: DayViewProps) {
   const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
   useEffect(() => {
@@ -488,6 +491,27 @@ export const DayView = memo(function DayView({
         : ('bio-week' as const),
     [fridayAnchor, fridayOverrides],
   );
+
+  const missedPastDaysCount = useMemo(() => {
+    const excusedSet = new Set(progression.excusedDateISOs ?? []);
+    let missedDays = 0;
+    for (let offset = -1; offset >= -7; offset -= 1) {
+      const iso = addDaysISO(todayISO, offset);
+      if (excusedSet.has(iso)) continue;
+      const dow = getDayOfWeek(parseISODateLocal(iso));
+      const log = dailyLogs[iso];
+      const completed = new Set(log?.completedSlotIds ?? []);
+      const hasUnlogged = slots.some((s) => {
+        if (!isSlotActiveOnDate(s, resolverArg, iso)) return false;
+        if ((s.specificDateISO ? s.specificDateISO !== iso : s.day !== dow)) return false;
+        if (completed.has(s.id)) return false;
+        if (progression.checkIns[`${iso}::${s.id}`]) return false;
+        return true;
+      });
+      if (hasUnlogged) missedDays += 1;
+    }
+    return missedDays;
+  }, [slots, dailyLogs, progression.checkIns, progression.excusedDateISOs, resolverArg, todayISO]);
 
   const currentWeekData = useMemo(
     () => getActiveSlotsForWeek(slots, currentWeekDays, resolverArg),
@@ -1260,21 +1284,13 @@ export const DayView = memo(function DayView({
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-28 pt-4 sm:px-6 lg:pt-6">
-      {/* Decluttered v4.0 Header: Greeting, Date, Today Grade, Exam Countdown Pill & Quick Add */}
+      {/* Refined Header: Greeting, Date, Exam Chip, Day Builder, Bounce-Back & Quick Add */}
       <div className="animate-card-cascade flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="heading-balance text-xl font-bold tracking-tight text-[#07142B] dark:text-white sm:text-2xl">
-              {getTimeGreeting(now)}
-            </h1>
-            <span
-              title={todayGrade.contextNote}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${todayGrade.badgeClass}`}
-            >
-              <span>Today {todayGrade.letter}</span>
-            </span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#0B234A]/72 dark:text-sky-200/75">
+          <h1 className="heading-balance text-xl font-bold tracking-tight text-[#07142B] dark:text-white sm:text-2xl">
+            {getTimeGreeting(now)}
+          </h1>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#0B234A]/72 dark:text-sky-200/75">
             <span>{formatFullDateLabel(now)}</span>
             {onOpenExamCountdown && (
               <button
@@ -1294,6 +1310,25 @@ export const DayView = memo(function DayView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenBounceBack && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onOpenBounceBack();
+              }}
+              title="Bounce-Back Reset"
+              aria-label="Open Bounce-Back Reset"
+              className={`ios-glass-control tactile-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap ${
+                missedPastDaysCount >= 2
+                  ? 'border border-emerald-400/50 text-emerald-700 dark:text-emerald-300'
+                  : 'text-[#0B234A]/80 dark:text-sky-200'
+              }`}
+            >
+              <HeartHandshake className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Bounce-Back</span>
+            </button>
+          )}
           {onOpenAutoPlanDay && (
             <button
               type="button"
@@ -1304,7 +1339,7 @@ export const DayView = memo(function DayView({
               className="ios-glass-control ios-glass-prism-rim tactile-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold text-sky-700 whitespace-nowrap dark:text-cyan-200"
             >
               <CrystalWandIcon className="h-4 w-4" />
-              <span>Auto-Plan Day</span>
+              <span>Day Builder</span>
             </button>
           )}
           <button
@@ -1317,6 +1352,32 @@ export const DayView = memo(function DayView({
           </button>
         </div>
       </div>
+
+      {onOpenBounceBack && missedPastDaysCount >= 2 && (
+        <div className="ios-glass mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[24px] border border-emerald-400/45 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/18 text-emerald-700 dark:text-emerald-300">
+              <HeartHandshake className="h-4 w-4" />
+            </span>
+            <p className="min-w-0 text-xs text-[#07142B] dark:text-sky-100">
+              <span className="font-bold">Away for {missedPastDaysCount} days?</span>{' '}
+              <span className="text-[#0B234A]/75 dark:text-sky-200/80">
+                Keep your streak &amp; waive past penalties cleanly.
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap();
+              onOpenBounceBack();
+            }}
+            className="tactile-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-sm whitespace-nowrap dark:bg-emerald-500"
+          >
+            <span>Bounce-Back Reset</span>
+          </button>
+        </div>
+      )}
 
       {/* Row 1: Swipeable Weekly <-> Daily Analysis & Productivity Summary */}
       <div
@@ -1543,21 +1604,21 @@ export const DayView = memo(function DayView({
             </div>
           </div>
 
-          <div className="ios-glass-control flex flex-wrap items-center justify-between gap-2 rounded-[20px] px-3.5 py-2 text-[11px]">
-            <span className="font-semibold text-[#0B234A]/80 dark:text-sky-100/85">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] border-t border-white/40 pt-3 dark:border-sky-300/15">
+            <span className="font-medium text-[#0B234A]/72 dark:text-sky-100/78">
               {activeGrade.contextNote}
             </span>
             <span className="tabular-nums font-bold text-blue-700 dark:text-cyan-300">
               {activeGrade.nextLetter
-                ? `${formatDuration(activeGrade.minsToNext)} self-study to Grade ${activeGrade.nextLetter}`
+                ? `${formatDuration(activeGrade.minsToNext)} to Grade ${activeGrade.nextLetter}`
                 : 'Top Grade S Reached'}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 border-t border-white/40 pt-3.5 dark:border-sky-300/15 sm:grid-cols-2">
-            <div className="ios-glass-control rounded-[22px] px-3.5 py-2.5">
+          <div className="grid grid-cols-1 gap-3 border-t border-white/40 pt-3 dark:border-sky-300/15 sm:grid-cols-2">
+            <div className="ios-glass-tile rounded-[20px] px-3.5 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold">
-                <span className="text-[#0B234A]/75 dark:text-sky-200/80">Study Split</span>
+                <span className="text-[#0B234A]/75 dark:text-sky-200/80">Subject Balance</span>
                 <span className="tabular-nums text-blue-700 dark:text-cyan-300">
                   Classes {activeTelemetry.classStudiedMins > 0 ? formatDuration(activeTelemetry.classStudiedMins) : '0m'} · Study{' '}
                   {activeTelemetry.selfStudiedMins > 0 ? formatDuration(activeTelemetry.selfStudiedMins) : '0m'}
@@ -1574,7 +1635,7 @@ export const DayView = memo(function DayView({
                         : 50
                     }%`,
                   }}
-                  className="h-full bg-blue-600 dark:bg-blue-400"
+                  className="liquid-bar h-full bg-blue-600 dark:bg-blue-400"
                 />
                 <div
                   style={{
@@ -1586,7 +1647,7 @@ export const DayView = memo(function DayView({
                         : 50
                     }%`,
                   }}
-                  className="h-full bg-cyan-500 dark:bg-cyan-300"
+                  className="liquid-bar h-full bg-cyan-500 dark:bg-cyan-300"
                 />
                 {activeTelemetry.schoolStudiedMins > 0 && (
                   <div
@@ -1598,21 +1659,21 @@ export const DayView = memo(function DayView({
                         ),
                       )}%`,
                     }}
-                    className="school-bar-gradient h-full"
+                    className="liquid-bar school-bar-gradient h-full"
                   />
                 )}
               </div>
-              <div className="mt-2 flex items-center justify-between border-t border-white/30 pt-1.5 text-[10.5px] font-semibold dark:border-sky-300/15">
-                <span className="inline-flex items-center gap-1.5 text-blue-800 dark:text-amber-300">
-                  <span className="school-bar-gradient inline-block h-2 w-2 rounded-full" />
-                  <span>School Hours (Separate)</span>
-                </span>
-                <span className="tabular-nums font-bold text-blue-800 dark:text-amber-300">
-                  {activeTelemetry.schoolStudiedMins > 0
-                    ? formatDuration(activeTelemetry.schoolStudiedMins)
-                    : '0m'}
-                </span>
-              </div>
+              {activeTelemetry.schoolStudiedMins > 0 && (
+                <div className="mt-1.5 flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-blue-800 dark:text-amber-300">
+                    <span className="school-bar-gradient inline-block h-2 w-2 rounded-full" />
+                    <span>School Hours</span>
+                  </span>
+                  <span className="tabular-nums font-bold text-blue-800 dark:text-amber-300">
+                    {formatDuration(activeTelemetry.schoolStudiedMins)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -1631,7 +1692,7 @@ export const DayView = memo(function DayView({
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                       <div
                         style={{ width: `${pct}%` }}
-                        className={`h-full rounded-full transition-[width] duration-300 ${meta.bar}`}
+                        className={`liquid-bar h-full rounded-full ${meta.bar}`}
                       />
                     </div>
                     <span className="tabular-nums w-20 text-right text-[#0B234A]/72 dark:text-sky-200/75">
@@ -1688,7 +1749,7 @@ export const DayView = memo(function DayView({
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-blue-600 dark:text-cyan-300" />
                   <h2 className="text-sm font-semibold text-[#07142B] dark:text-white">
-                    Weekly Productivity Summary
+                    This Week
                   </h2>
                 </div>
                 {weekTrendDelta !== null && (
@@ -1868,7 +1929,7 @@ export const DayView = memo(function DayView({
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-blue-600 dark:text-cyan-300" />
                   <h2 className="text-sm font-semibold text-[#07142B] dark:text-white">
-                    Daily Productivity Summary
+                    Today&apos;s Breakdown
                   </h2>
                 </div>
                 {dailyTrendDelta !== null && (
@@ -2050,42 +2111,16 @@ export const DayView = memo(function DayView({
         style={{ '--stagger-i': 2 } as React.CSSProperties}
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
-            {(
-              [
-                {
-                  id: 'today',
-                  label: `Today (${todayRemainingTotal}/${todayAllCount})`,
-                  Icon: CheckCircle2,
-                },
-                {
-                  id: 'deadlines',
-                  label: `Deadlines (${upcomingDeadlines.length})`,
-                  Icon: Flame,
-                },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = deckMode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    haptics.tick();
-                    setDeckMode(id);
-                  }}
-                  className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-sm dark:bg-cyan-400 dark:text-[#04143B]'
-                      : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <LiquidSegmentedControl
+            options={[
+              { id: 'today', label: `Today (${todayRemainingTotal}/${todayAllCount})` },
+              { id: 'deadlines', label: `Deadlines (${upcomingDeadlines.length})` },
+            ]}
+            value={deckMode}
+            onChange={(val) => setDeckMode(val)}
+            size="md"
+            className="min-w-[230px]"
+          />
 
           <div className="flex items-center gap-1.5">
             {(['today', 'deadlines'] as const).map((m) => (
@@ -2449,7 +2484,7 @@ export const DayView = memo(function DayView({
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-blue-600 dark:text-cyan-300" />
               <h2 className="text-sm font-semibold text-[#07142B] dark:text-white">
-                Live Session &amp; Upcoming Classes
+                Up Next
               </h2>
             </div>
             <button
@@ -2687,30 +2722,16 @@ export const DayView = memo(function DayView({
           </button>
         </div>
 
-        <div className="ios-glass-control mt-3 grid grid-cols-2 gap-1 rounded-full p-1">
-          {(
-            [
-              { id: 'weeks', label: `Past Weeks (${pastWeeks.length})` },
-              { id: 'days', label: `Past Days (${pastDays.length})` },
-            ] as { id: 'weeks' | 'days'; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                haptics.tick();
-                setHistoryTab(tab.id);
-              }}
-              className={`min-h-[32px] rounded-full text-xs font-semibold transition-colors ${
-                historyTab === tab.id
-                  ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                  : 'text-[#0B234A]/75 dark:text-sky-200/80'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <LiquidSegmentedControl
+          options={[
+            { id: 'weeks', label: `Past Weeks (${pastWeeks.length})` },
+            { id: 'days', label: `Past Days (${pastDays.length})` },
+          ]}
+          value={historyTab}
+          onChange={(val) => setHistoryTab(val)}
+          size="md"
+          className="mt-3"
+        />
 
         {historyTab === 'weeks' ? (
           pastWeeks.length === 0 ? (

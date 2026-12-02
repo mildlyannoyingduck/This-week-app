@@ -11,7 +11,7 @@ import {
   TimetableSlot,
 } from '../types';
 import { haptics } from '../utils/haptics';
-import { minutesToHHMM, suggestThreeStepRevisionLoop } from '../utils/schedulerEngine';
+import { minutesToHHMM, suggestRecallCadence } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, toMinutes } from '../utils/timeUtils';
 import { CrystalSheet } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
@@ -32,23 +32,31 @@ interface ReviseLoopSheetProps {
 
 const STAGE_META: Record<
   RevisionStage,
-  { badge: string; title: string }
+  { badge: string; dayTag: string; title: string }
 > = {
   r1: {
-    badge: 'R1',
-    title: 'Quick Consolidation',
+    badge: 'P1',
+    dayTag: 'Same Day',
+    title: 'Fresh Spark',
   },
   r2: {
-    badge: 'R2',
-    title: 'Deep Revise Session',
+    badge: 'P2',
+    dayTag: 'Next Day',
+    title: '24h Recall',
   },
   r3: {
-    badge: 'R3',
-    title: 'Pre-Class Warm-Up',
+    badge: 'P3',
+    dayTag: '+4 Days',
+    title: 'Fade Guard',
+  },
+  r4: {
+    badge: 'P4',
+    dayTag: '+6 Days',
+    title: 'Pre-Class Lock',
   },
 };
 
-const QUICK_DURATION_OPTIONS = [20, 30, 45, 60, 90];
+const QUICK_DURATION_OPTIONS = [20, 30, 45, 60];
 
 export function ReviseLoopSheet({
   open,
@@ -60,24 +68,26 @@ export function ReviseLoopSheet({
   onApproveLoop,
   onClose,
 }: ReviseLoopSheetProps) {
-  const [r1Mins, setR1Mins] = useState(30);
-  const [r2Mins, setR2Mins] = useState(60);
-  const [r3Mins, setR3Mins] = useState(30);
+  const [durations, setDurations] = useState<Record<RevisionStage, number>>({
+    r1: 30,
+    r2: 30,
+    r3: 30,
+    r4: 30,
+  });
   const [drafts, setDrafts] = useState<Record<RevisionStage, SlotSuggestion> | null>(null);
   const [clockStage, setClockStage] = useState<RevisionStage | null>(null);
 
   const recompute = (
     slot: TimetableSlot,
-    d1: number,
-    d2: number,
-    d3: number,
+    durs: Record<RevisionStage, number>,
   ) => {
-    const generated = suggestThreeStepRevisionLoop({
+    const generated = suggestRecallCadence({
       classSlot: slot,
       allSlots,
-      r1Mins: d1,
-      r2Mins: d2,
-      r3Mins: d3,
+      r1Mins: durs.r1,
+      r2Mins: durs.r2,
+      r3Mins: durs.r3,
+      r4Mins: durs.r4,
       autoBlockDefault: slot.autoBlock,
       fridayWeekMode,
       fridayAnchor,
@@ -88,17 +98,19 @@ export function ReviseLoopSheet({
 
   useEffect(() => {
     if (!open || !classSlot) return;
-    setR1Mins(30);
-    setR2Mins(60);
-    setR3Mins(30);
-    recompute(classSlot, 30, 60, 30);
+    const defaults: Record<RevisionStage, number> = {
+      r1: 30,
+      r2: 30,
+      r3: 30,
+      r4: 30,
+    };
+    setDurations(defaults);
+    recompute(classSlot, defaults);
   }, [open, classSlot]);
 
   const updateStageDuration = (stage: RevisionStage, mins: number) => {
     haptics.tick();
-    if (stage === 'r1') setR1Mins(mins);
-    if (stage === 'r2') setR2Mins(mins);
-    if (stage === 'r3') setR3Mins(mins);
+    setDurations((prev) => ({ ...prev, [stage]: mins }));
 
     setDrafts((prev) => {
       if (!prev) return prev;
@@ -135,21 +147,51 @@ export function ReviseLoopSheet({
 
   const isVisible = Boolean(open && classSlot && drafts);
   const subj = classSlot ? SUBJECT_META[classSlot.subject] : null;
+  const stages: RevisionStage[] = ['r1', 'r2', 'r3', 'r4'];
 
   return (
     <>
-      <CrystalSheet open={isVisible} onClose={onClose} zIndexClass="z-[60]" maxWidthClass="max-w-lg">
+      <CrystalSheet
+        open={isVisible}
+        onClose={onClose}
+        zIndexClass="z-[60]"
+        maxWidthClass="max-w-lg"
+        footer={
+          classSlot &&
+          drafts && (
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="ios-glass-control tactile-press min-h-[46px] rounded-full px-5 text-xs font-semibold"
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.success();
+                  onApproveLoop(classSlot, drafts);
+                }}
+                className="tactile-press inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500"
+              >
+                <Check className="h-4 w-4" />
+                <span>Activate 4-Pass Cadence</span>
+              </button>
+            </div>
+          )
+        }
+      >
         {classSlot && drafts && subj && (
           <>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                  <span className={subj.text}>{subj.name}</span> · {classSlot.day}{' '}
-                  {formatTime12h(classSlot.startTime)}
-                  {classSlot.mode === 'physical' ? ' · 2h commute aware' : ' · Online'}
+                  <span className={`font-semibold ${subj.text}`}>{subj.name}</span> · {classSlot.day}{' '}
+                  {formatTime12h(classSlot.startTime)} · +0 · +1 · +4 · +6d
                 </p>
                 <h2 className="mt-0.5 truncate text-lg font-semibold">
-                  3-Step Revise Loop
+                  Recall Cadence
                 </h2>
               </div>
 
@@ -158,44 +200,44 @@ export function ReviseLoopSheet({
                   type="button"
                   onClick={() => {
                     haptics.tap();
-                    recompute(classSlot, r1Mins, r2Mins, r3Mins);
+                    recompute(classSlot, durations);
                   }}
-                  aria-label="Regenerate suggestions"
-                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
+                  aria-label="Regenerate cadence"
+                  className="ios-glass-control tactile-press inline-flex h-10 w-10 items-center justify-center rounded-full text-[#07142B] dark:text-white"
                 >
                   <RefreshCw className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close revise loop sheet"
-                  className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
+                  aria-label="Close recall cadence"
+                  className="ios-glass-control tactile-press inline-flex h-10 w-10 items-center justify-center rounded-full text-[#07142B] dark:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
 
-            <div className="mt-4 space-y-3">
-              {(['r1', 'r2', 'r3'] as RevisionStage[]).map((stage) => {
+            <div className="mt-4 space-y-2.5">
+              {stages.map((stage) => {
                 const info = STAGE_META[stage];
                 const item = drafts[stage];
                 return (
                   <div
                     key={stage}
-                    className="ios-glass-control rounded-[26px] p-4"
+                    className="ios-glass-tile rounded-[22px] p-3.5"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-xs font-bold ${subj.text}`}>
-                            {info.badge}
-                          </span>
-                          <span className="text-sm font-semibold">
-                            {info.title}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-sm font-semibold">
+                          <span className={`text-xs font-bold ${subj.text}`}>{info.badge}</span>
+                          <span className="opacity-40">·</span>
+                          <span>{info.title}</span>
+                          <span className="text-xs font-medium text-[#0B234A]/60 dark:text-sky-200/65">
+                            ({info.dayTag})
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+                        <p className="mt-0.5 truncate text-[11px] text-[#0B234A]/68 dark:text-sky-200/72">
                           {item.reason}
                         </p>
                       </div>
@@ -206,10 +248,10 @@ export function ReviseLoopSheet({
                           haptics.tick();
                           updateStageField(stage, 'autoBlock', !item.autoBlock);
                         }}
-                        className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 active:scale-95 ${
+                        className={`tactile-press inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap shrink-0 ${
                           item.autoBlock
-                            ? 'bg-emerald-500/22 text-emerald-800 dark:text-emerald-200'
-                            : 'bg-blue-500/12 text-[#0B234A]/70 dark:text-sky-200/75'
+                            ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-blue-500/10 text-[#0B234A]/75 dark:text-sky-200/75'
                         }`}
                       >
                         <Lock className="h-3 w-3" />
@@ -217,7 +259,7 @@ export function ReviseLoopSheet({
                       </button>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
                       <select
                         value={item.day}
                         onChange={(e) => {
@@ -243,7 +285,7 @@ export function ReviseLoopSheet({
                           haptics.tap();
                           setClockStage(stage);
                         }}
-                        className="ios-glass-control tabular-nums inline-flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-full px-3.5 text-xs font-semibold transition-transform duration-100 active:scale-[0.98]"
+                        className="ios-glass-control tactile-press tabular-nums inline-flex min-h-[38px] flex-1 items-center justify-between gap-2 rounded-full px-3.5 text-xs font-semibold"
                       >
                         <span>
                           {formatTime12h(item.startTime)} – {formatTime12h(item.endTime)}
@@ -252,9 +294,9 @@ export function ReviseLoopSheet({
                       </button>
                     </div>
 
-                    <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                      <span className="mr-1 shrink-0 text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
-                        Length:
+                    <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      <span className="mr-1 shrink-0 text-[11px] text-[#0B234A]/60 dark:text-sky-200/65">
+                        Duration:
                       </span>
                       {QUICK_DURATION_OPTIONS.map((mins) => {
                         const active = item.durationMins === mins;
@@ -263,10 +305,10 @@ export function ReviseLoopSheet({
                             key={mins}
                             type="button"
                             onClick={() => updateStageDuration(stage, mins)}
-                            className={`tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 active:scale-95 ${
+                            className={`tactile-press tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap shrink-0 ${
                               active
                                 ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                                : 'bg-blue-500/12 text-[#0B234A]/80 dark:text-sky-100/85'
+                                : 'bg-blue-500/10 text-[#0B234A]/80 dark:text-sky-100/80'
                             }`}
                           >
                             {formatDuration(mins)}
@@ -278,27 +320,6 @@ export function ReviseLoopSheet({
                 );
               })}
             </div>
-
-            <div className="mt-5 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onClose}
-                className="ios-glass-control min-h-[48px] rounded-full px-5 text-xs font-semibold transition-transform duration-100 active:scale-95"
-              >
-                Skip
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.success();
-                  onApproveLoop(classSlot, drafts);
-                }}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
-              >
-                <Check className="h-4 w-4" />
-                <span>Approve All 3 &amp; Add</span>
-              </button>
-            </div>
           </>
         )}
       </CrystalSheet>
@@ -306,7 +327,7 @@ export function ReviseLoopSheet({
       {clockStage !== null && (
         <GlassTimePicker
           open
-          label={`${STAGE_META[clockStage].badge} Start Time`}
+          label={`${STAGE_META[clockStage].title} Start Time`}
           value={drafts ? drafts[clockStage].startTime : '16:00'}
           onChange={(newStart) => {
             const dur = drafts?.[clockStage].durationMins ?? 30;

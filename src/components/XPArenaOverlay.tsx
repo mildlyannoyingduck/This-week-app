@@ -78,7 +78,7 @@ import {
   GRIND_REWARDS,
 } from '../utils/studyGrades';
 import { formatDuration } from '../utils/timeUtils';
-import { CrystalSheet } from './FluidControls';
+import { CrystalSheet, LiquidAccordion } from './FluidControls';
 import { LEAGUE_AURA_STYLE, LeagueCrest } from './LeagueCrest';
 import { VaultObjectArt } from './VaultObjectArt';
 
@@ -702,7 +702,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                   <div className="flex items-center gap-2">
                     <Swords className="h-4.5 w-4.5 text-cyan-600 dark:text-cyan-300" />
                     <h2 className="text-sm font-bold text-[#07142B] dark:text-white">
-                      Daily &amp; Weekly Grind Duels
+                      Daily &amp; Weekly Quests
                     </h2>
                   </div>
                   <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 text-[10.5px] font-bold text-blue-700 dark:bg-cyan-400/15 dark:text-cyan-300">
@@ -940,8 +940,8 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                   />
                 </button>
 
-                {rulebookOpen && (
-                  <div className="animate-panel-in mt-3 grid grid-cols-1 gap-2 border-t border-white/30 pt-3 dark:border-sky-300/15 sm:grid-cols-2">
+                <LiquidAccordion open={rulebookOpen}>
+                  <div className="mt-3 grid grid-cols-1 gap-2 border-t border-white/30 pt-3 dark:border-sky-300/15 sm:grid-cols-2">
                     {[
                       {
                         label: 'Daily Study Scale (Self-Study)',
@@ -986,9 +986,9 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                         good: true,
                       },
                       {
-                        label: '1st Miss / 2nd Miss Double Bust',
+                        label: '1st Miss / Second Miss',
                         xp: '-20..-75 / -45..-140 XP',
-                        cry: '50% Stake → Lock',
+                        cry: 'Comeback → Lock',
                         good: false,
                       },
                     ].map((row) => (
@@ -1011,7 +1011,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                       </div>
                     ))}
                   </div>
-                )}
+                </LiquidAccordion>
               </div>
             </div>
           )}
@@ -1184,7 +1184,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="text-sm font-bold text-[#07142B] dark:text-white">
-                          Weekly Self-Study Auto-Suggest
+                          Weekly Focus Balance
                         </p>
                         <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                           All Tiers
@@ -1205,21 +1205,21 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                     }}
                     className="min-h-[38px] shrink-0 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95 dark:bg-blue-500"
                   >
-                    Open Auto-Suggest
+                    Open Focus Balance
                   </button>
                 </div>
               </div>
 
               <div className="space-y-2.5">
                 <h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[#0B234A]/70 dark:text-sky-200/75">
-                  Active Boosters &amp; Charges
+                  Active Boosts
                 </h2>
                 {activeBoosters.map(renderAbilityCard)}
               </div>
 
               <div className="space-y-2.5">
                 <h2 className="px-1 text-xs font-bold uppercase tracking-wider text-[#0B234A]/70 dark:text-sky-200/75">
-                  Passive Workspace Perks
+                  Unlocked Perks
                 </h2>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {passivePerks.map(renderAbilityCard)}

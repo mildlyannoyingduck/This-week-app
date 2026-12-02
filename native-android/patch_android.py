@@ -51,11 +51,11 @@ def bump_version() -> None:
         return
     with open(BUILD_GRADLE_PATH, "r", encoding="utf-8") as f:
         content = f.read()
-    content = re.sub(r"versionCode\s+\d+", "versionCode 21", content, count=1)
-    content = re.sub(r'versionName\s+"[^"]+"', 'versionName "4.1.0"', content, count=1)
+    content = re.sub(r"versionCode\s+\d+", "versionCode 22", content, count=1)
+    content = re.sub(r'versionName\s+"[^"]+"', 'versionName "5.0.0"', content, count=1)
     with open(BUILD_GRADLE_PATH, "w", encoding="utf-8") as f:
         f.write(content)
-    print("Updated Android app version to 4.1.0 (versionCode 21)")
+    print("Updated Android app version to 5.0.0 (versionCode 22)")
 
 
 def generate_launcher_icons() -> None:

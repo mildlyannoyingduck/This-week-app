@@ -30,7 +30,7 @@ import {
   suggestSlotsForTask,
 } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
 export interface SmartSlotPickerPayload {
@@ -238,7 +238,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className={`text-xs font-semibold ${subj.text}`}>
-            {target.badgeLabel ?? `${subj.name} · Smart Slot Picker`}
+            {target.badgeLabel ?? `${subj.name} · Slot Finder`}
           </p>
           <h2 className="mt-0.5 truncate text-lg font-semibold text-[#07142B] dark:text-white">
             {target.title}
@@ -260,37 +260,17 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
         </button>
       </div>
 
-      {/* Mode Switcher: Auto-Suggest vs Manual */}
-      <div className="ios-glass-control mt-3 grid grid-cols-2 gap-1 rounded-full p-1">
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tick();
-            setMode('auto');
-          }}
-          className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors ${
-            mode === 'auto'
-              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-              : 'text-[#0B234A]/75 dark:text-sky-200/80'
-          }`}
-        >
-          Auto-Suggest Free Gaps
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tick();
-            setMode('manual');
-          }}
-          className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors ${
-            mode === 'manual'
-              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-              : 'text-[#0B234A]/75 dark:text-sky-200/80'
-          }`}
-        >
-          Pick Date &amp; Time
-        </button>
-      </div>
+      {/* Mode Switcher: Auto-Fit vs Manual */}
+      <LiquidSegmentedControl
+        options={[
+          { id: 'auto', label: 'Auto-Fit Gaps' },
+          { id: 'manual', label: 'Pick Date & Time' },
+        ]}
+        value={mode}
+        onChange={(val) => setMode(val)}
+        size="md"
+        className="mt-3"
+      />
 
       {mode === 'auto' ? (
         <div className="mt-3 space-y-3">
@@ -383,7 +363,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                  Auto-Planned {target.batchDayIndices?.length}-Day Series
+                  Matched {target.batchDayIndices?.length}-Day Schedule
                 </p>
                 <span className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
                   {batchSuggestions.length} days matched

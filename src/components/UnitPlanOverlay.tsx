@@ -41,6 +41,7 @@ import {
 } from '../utils/progressionEngine';
 import { formatDuration, formatTime12h } from '../utils/timeUtils';
 import { SubjectCrystalIcon } from './CrystalIcons';
+import { LiquidAccordion, LiquidSegmentedControl } from './FluidControls';
 
 export type LinkedSlotStatus = 'completed' | 'partial' | 'overdue' | 'upcoming';
 
@@ -133,9 +134,9 @@ function getSeriesTypeLabel(task: StudyTask): string {
   if (task.kind === 'homework') {
     return task.sourceClassTitle ? `Homework · ${task.sourceClassTitle}` : 'Homework';
   }
-  if (task.kind === 'missed') return 'Missed Catch-Up';
+  if (task.kind === 'missed') return 'Missed Work';
   if (task.kind === 'paper-review') return 'Paper Review';
-  if (task.kind === 'revision-loop') return 'Revision Loop';
+  if (task.kind === 'revision-loop') return 'Recall Cadence';
   return 'Unit Covering';
 }
 
@@ -749,7 +750,19 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="text-sm font-bold text-[#07142B] dark:text-white">
-                            Day {dayObj.dayNumber}
+                            {task.kind === 'revision-loop'
+                              ? `Pass ${dayObj.dayNumber} · ${
+                                  dayObj.dayNumber === 1
+                                    ? 'Fresh Spark'
+                                    : dayObj.dayNumber === 2
+                                      ? '24h Recall'
+                                      : dayObj.dayNumber === 3
+                                        ? 'Fade Guard'
+                                        : dayObj.dayNumber === 4
+                                          ? 'Pre-Class Lock'
+                                          : 'Recall'
+                                }`
+                              : `Day ${dayObj.dayNumber}`}
                           </span>
                           {entry ? (
                             <span className="tabular-nums text-xs font-semibold text-blue-700 dark:text-cyan-300">
@@ -887,8 +900,8 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                     </div>
                   </div>
 
-                  {/* Expanded Single-Day Specific Tasks Workspace */}
-                  {isSelected && (
+                  {/* Expanded Single-Day Specific Tasks Workspace (smooth LiquidAccordion glide) */}
+                  <LiquidAccordion open={isSelected}>
                     <div className="border-t border-white/35 px-4 pb-4 pt-3 dark:border-sky-300/15">
                       <div className="flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
                         <span>Day {dayObj.dayNumber} Tasks</span>
@@ -978,7 +991,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                         </button>
                       </div>
                     </div>
-                  )}
+                  </LiquidAccordion>
                 </div>
               );
             })}
@@ -1002,37 +1015,16 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
         {/* 3. CLEAN SECONDARY SECTION (Notes & Unassigned | Series Settings) */}
         <section className="ios-glass rounded-[28px] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tick();
-                  setLowerTab('notes');
-                }}
-                className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  lowerTab === 'notes'
-                    ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                }`}
-              >
-                Notes &amp; Backlog
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tick();
-                  setLowerTab('settings');
-                }}
-                className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  lowerTab === 'settings'
-                    ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                }`}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                <span>Series Details</span>
-              </button>
-            </div>
+            <LiquidSegmentedControl
+              options={[
+                { id: 'notes', label: 'Notes & Backlog' },
+                { id: 'settings', label: 'Series Details' },
+              ]}
+              value={lowerTab}
+              onChange={(val) => setLowerTab(val)}
+              size="md"
+              className="min-w-[230px]"
+            />
 
             {computed.unit && (
               <button

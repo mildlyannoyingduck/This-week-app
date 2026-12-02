@@ -174,9 +174,9 @@ export const ABILITIES: AbilitySpec[] = [
   },
   {
     id: 'smart_gap_filler',
-    name: 'Smart Gap Filler',
-    tagline: '1-tap backlog auto-scheduler',
-    description: 'Scans your open week around classes & 2h travel buffers to slot Missed lessons automatically.',
+    name: 'Auto Gap-Fill',
+    tagline: '1-tap backlog scheduler',
+    description: 'Scans your open week around classes & 2h travel buffers to slot Missed work automatically.',
     requiredLeague: 'gold',
     unlockCostCrystals: 80,
     kind: 'passive',
@@ -201,7 +201,7 @@ export const ABILITIES: AbilitySpec[] = [
   },
   {
     id: 'review_chain_radar',
-    name: 'Review Chain & Weak Radar',
+    name: 'Weak-Spot Radar',
     tagline: '1.5× review XP + error map',
     description: 'Awards 1.5× XP for reviewing Past Papers fast & ranks your weakest syllabus units across papers.',
     requiredLeague: 'platinum',
@@ -832,6 +832,7 @@ const BOUNTY_REWARD_MAP: Record<string, { xp: number; cry: number }> = {
 function computeStreakFromLogs(
   dailyLogs: Record<string, DayCompletionLog>,
   now: Date = new Date(),
+  excusedDates: string[] = [],
 ): { streakDays: number; lastStudyDateISO: string } {
   const activeDates = Object.values(dailyLogs)
     .filter((l) => l.completedSlotIds.length > 0 || l.completedMinutes > 0)
@@ -843,14 +844,23 @@ function computeStreakFromLogs(
   }
 
   const activeSet = new Set(activeDates);
+  const excusedSet = new Set(excusedDates);
   const lastStudyDateISO = activeDates[activeDates.length - 1];
   const todayISO = getTodayISO(now);
-  const yesterdayISO = addDaysISO(todayISO, -1);
 
-  // Streak is live if user studied today or yesterday; otherwise compute streak ending at lastStudyDateISO only if recent
+  // Walk back from today skipping up to 14 consecutive excused Bounce-Back days to find live streak anchor
   let anchor: string | null = null;
-  if (activeSet.has(todayISO)) anchor = todayISO;
-  else if (activeSet.has(yesterdayISO)) anchor = yesterdayISO;
+  let probe = todayISO;
+  for (let i = 0; i <= 15; i += 1) {
+    if (activeSet.has(probe)) {
+      anchor = probe;
+      break;
+    }
+    if (i > 0 && !excusedSet.has(probe)) {
+      break;
+    }
+    probe = addDaysISO(probe, -1);
+  }
 
   if (!anchor) {
     return { streakDays: 0, lastStudyDateISO };
@@ -858,9 +868,11 @@ function computeStreakFromLogs(
 
   let streakDays = 0;
   let cursor = anchor;
-  while (activeSet.has(cursor)) {
-    streakDays += 1;
+  let safety = 0;
+  while ((activeSet.has(cursor) || excusedSet.has(cursor)) && safety < 400) {
+    if (activeSet.has(cursor)) streakDays += 1;
     cursor = addDaysISO(cursor, -1);
+    safety += 1;
   }
   return { streakDays, lastStudyDateISO };
 }
@@ -1086,7 +1098,11 @@ export function recalculateProgressionFromHistory(params: {
     ? Math.max(base.crystals, computedCrystals)
     : computedCrystals;
 
-  const { streakDays, lastStudyDateISO } = computeStreakFromLogs(params.dailyLogs, new Date(nowMs));
+  const { streakDays, lastStudyDateISO } = computeStreakFromLogs(
+    params.dailyLogs,
+    new Date(nowMs),
+    base.excusedDateISOs ?? [],
+  );
 
   const deltaFromPreviousXp = finalXp - (params.previous?.xp ?? 0);
 

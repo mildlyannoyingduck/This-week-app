@@ -15,7 +15,7 @@ export type SlotCategory = 'class' | 'self-study';
 
 export type ClassMode = 'online' | 'physical';
 
-export type RevisionStage = 'r1' | 'r2' | 'r3';
+export type RevisionStage = 'r1' | 'r2' | 'r3' | 'r4';
 
 export type PaperFormat = 'both' | 'part1' | 'part2';
 
@@ -294,7 +294,8 @@ export type SlotCheckInOutcome =
   | 'split'
   | 'missed-rescued'
   | 'missed-dropped'
-  | 'failed-locked';
+  | 'failed-locked'
+  | 'excused';
 
 export interface SlotCheckInEntry {
   key: string; // `${dateISO}::${slotId}`
@@ -343,5 +344,6 @@ export interface ProgressionState {
   ownedCrestFrames?: Partial<Record<CrestFrameId, boolean>>;
   pardonScrollCharges?: number;
   hourglassCharges?: number;
+  excusedDateISOs?: string[];
   history: ProgressLogEntry[];
 }

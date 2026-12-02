@@ -42,7 +42,7 @@ import { haptics } from '../utils/haptics';
 import { computeMissedItemReward } from '../utils/progressionEngine';
 import { suggestMultiSessionPlan } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 
 interface MissedViewProps {
@@ -434,7 +434,7 @@ export const MissedView = memo(function MissedView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="heading-balance text-2xl font-semibold tracking-tight text-[#07142B] dark:text-white">
-            Missed Lessons
+            Missed Work
           </h1>
           <p className="mt-0.5 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
             Catch up recordings &amp; missed homework sorted by urgency &amp; deadline
@@ -564,7 +564,7 @@ export const MissedView = memo(function MissedView({
               }`}
             >
               <Wand2 className="h-3.5 w-3.5" />
-              <span>{canSmartGapFill ? '1-Tap Smart Gap Filler' : 'Smart Gap Filler (Gold)'}</span>
+              <span>{canSmartGapFill ? 'Auto Gap-Fill' : 'Auto Gap-Fill (Gold)'}</span>
             </button>
           </div>
           {gapFillStatus && (
@@ -578,33 +578,16 @@ export const MissedView = memo(function MissedView({
       {/* Filter Bar */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="ios-glass grid grid-cols-2 items-center rounded-full p-1">
-            {(
-              [
-                { id: 'active', label: `Pending (${summary.activeCount})` },
-                { id: 'covered', label: `Covered (${summary.coveredCount})` },
-              ] as const
-            ).map((tab) => {
-              const active = statusTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.tick();
-                    setStatusTab(tab.id);
-                  }}
-                  className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                      : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <LiquidSegmentedControl
+            options={[
+              { id: 'active', label: `Pending (${summary.activeCount})` },
+              { id: 'covered', label: `Covered (${summary.coveredCount})` },
+            ]}
+            value={statusTab}
+            onChange={(val) => setStatusTab(val)}
+            size="md"
+            className="min-w-[220px]"
+          />
 
           <div className="ios-glass flex items-center gap-1 rounded-full p-1">
             {(

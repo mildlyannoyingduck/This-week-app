@@ -38,7 +38,7 @@ import {
   RING_SKINS,
   SUBJECT_PALETTES,
 } from '../utils/progressionEngine';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { LeagueCrest } from './LeagueCrest';
 import { VaultObjectArt } from './VaultObjectArt';
 
@@ -232,53 +232,31 @@ export const AppearanceSheet = memo(function AppearanceSheet({
             {leagueSpec.name} Studio · Progression Cosmetics &amp; Real Saves
           </p>
           <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-[#07142B] dark:text-white">
-            Appearance Studio &amp; Backup
+            Appearance &amp; Backup
           </h2>
         </div>
 
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close appearance studio"
+          aria-label="Close appearance and backup"
           className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] dark:text-white"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Studio vs Backup Tabs */}
-      <div className="ios-glass-control mt-3 grid grid-cols-2 gap-1 rounded-full p-1">
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tick();
-            setSection('studio');
-          }}
-          className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors ${
-            section === 'studio'
-              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-              : 'text-[#0B234A]/75 dark:text-sky-200/80'
-          }`}
-        >
-          <Palette className="h-3.5 w-3.5" />
-          <span>Visual Studio</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tick();
-            setSection('backup');
-          }}
-          className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors ${
-            section === 'backup'
-              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-              : 'text-[#0B234A]/75 dark:text-sky-200/80'
-          }`}
-        >
-          <HardDriveDownload className="h-3.5 w-3.5" />
-          <span>Save &amp; Restore</span>
-        </button>
-      </div>
+      {/* Appearance vs Backup Tabs */}
+      <LiquidSegmentedControl
+        options={[
+          { id: 'studio', label: 'Appearance' },
+          { id: 'backup', label: 'Backup' },
+        ]}
+        value={section}
+        onChange={(val) => setSection(val)}
+        size="md"
+        className="mt-3"
+      />
 
       {section === 'studio' ? (
         <div className="mt-3 space-y-3">

@@ -96,7 +96,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
 
         {isRescue && (
           <span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-            RESCUE · FINAL CHANCE
+            COMEBACK · FINAL CHANCE
           </span>
         )}
       </div>
@@ -137,7 +137,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             </span>
           </button>
 
-          {/* Option 2: Split & Finish (Partial, Zero Penalty) */}
+          {/* Option 2: Partial & Carry Over (Zero Penalty) */}
           {!isRescue && (
             <button
               type="button"
@@ -149,7 +149,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             >
               <span className="inline-flex items-center gap-2">
                 <Split className="h-4 w-4 text-blue-600 dark:text-cyan-300" />
-                <span>Split &amp; Finish</span>
+                <span>Partial &amp; Carry Over</span>
               </span>
               <span className="text-xs font-medium text-blue-700 dark:text-cyan-300">
                 No penalty · Move rest
@@ -176,8 +176,8 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             </span>
             <span className="tabular-nums text-xs font-bold">
               {isRescue
-                ? `${penalty.doubleBustXp} XP · Final Lock`
-                : `${penalty.firstMissXp} XP · 1x Rescue`}
+                ? `${penalty.doubleBustXp} XP · Second Miss`
+                : `${penalty.firstMissXp} XP · Comeback`}
             </span>
           </button>
 
@@ -251,12 +251,12 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
               <div>
                 <p className="text-xs font-bold text-rose-700 dark:text-rose-200">
-                  {penalty.firstMissXp} Trophy XP Penalty · Use 1-Time Rescue?
+                  {penalty.firstMissXp} Trophy XP Penalty · Book Comeback Slot?
                 </p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-[#0B234A]/80 dark:text-sky-100/80">
-                  Arrange one recovery slot now (Auto-Suggest or Manual). Finish it to win back{' '}
-                  <strong>+{rescueReward.xp} XP Comeback</strong>. Miss it again for{' '}
-                  <strong>{penalty.doubleBustXp} XP</strong> with no third chance.
+                  Schedule one Comeback Slot now (Slot Finder or Manual). Finish it to win back{' '}
+                  <strong>+{rescueReward.xp} XP</strong>. Miss it again for{' '}
+                  <strong>{penalty.doubleBustXp} XP</strong> (Second Miss).
                 </p>
               </div>
             </div>
@@ -271,7 +271,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] dark:bg-blue-500"
           >
             <Clock className="h-4 w-4" />
-            <span>Arrange 1-Time Rescue Slot</span>
+            <span>Schedule Comeback Slot</span>
           </button>
 
           {pardonScrollCharges > 0 && onUsePardonScroll && (

@@ -768,12 +768,13 @@ export function suggestMultiDaySeriesSlots(options: {
   return picked;
 }
 
-export function suggestThreeStepRevisionLoop(options: {
+export function suggestRecallCadence(options: {
   classSlot: TimetableSlot;
   allSlots: TimetableSlot[];
   r1Mins: number;
   r2Mins: number;
   r3Mins: number;
+  r4Mins: number;
   autoBlockDefault: boolean;
   fridayWeekMode?: FridayWeekMode;
   fridayAnchor?: FridayAnchor;
@@ -785,6 +786,7 @@ export function suggestThreeStepRevisionLoop(options: {
     r1Mins,
     r2Mins,
     r3Mins,
+    r4Mins,
     autoBlockDefault,
     fridayWeekMode = 'bio-week',
     fridayAnchor,
@@ -801,7 +803,70 @@ export function suggestThreeStepRevisionLoop(options: {
     classSlot.mode === 'physical' ? (classSlot.travelAfterMins ?? 120) : 0;
   const r1ReadyMin = classEndMin + afterCommuteMins + 10;
 
-  let r1Day = classSlot.day;
+  const usedDayIndices = new Set<number>();
+  const extraBusyByDay: Partial<Record<DayOfWeek, BusyInterval[]>> = {};
+
+  const pickFirstFreeDayInCycle = (
+    preferredOffsets: number[],
+    durationMins: number,
+    pref: TimePreference = 'any',
+    minStartAfterMin = 0,
+  ): {
+    dayIdx: number;
+    day: DayOfWeek;
+    picked: { startMin: number; endMin: number; reason: string };
+    offsetFromClass: number;
+  } => {
+    const allCycleOffsets = [1, 2, 3, 4, 5, 6, 0];
+    const orderedOffsets = [
+      ...preferredOffsets,
+      ...allCycleOffsets.filter((o) => !preferredOffsets.includes(o)),
+    ];
+
+    for (const offset of orderedOffsets) {
+      const idx = (classIdx + offset) % 7;
+      if (usedDayIndices.has(idx)) continue;
+      const day = DAYS_ORDER[idx];
+      const cands = findDayCandidates({
+        slots: activeSlots,
+        day,
+        durationMins,
+        pref,
+        minStartAfterMin: offset === 0 ? minStartAfterMin : 0,
+        importance: offset <= 1 ? 'high' : 'medium',
+        extraBusy: extraBusyByDay[day] ?? [],
+      });
+      if (cands.length > 0) {
+        return {
+          dayIdx: idx,
+          day,
+          picked: cands[0],
+          offsetFromClass: offset,
+        };
+      }
+    }
+
+    // Fallback: still never merge onto an already-used day if any day index remains free
+    const fallbackOffset =
+      orderedOffsets.find((o) => !usedDayIndices.has((classIdx + o) % 7)) ?? 0;
+    const fallbackIdx = (classIdx + fallbackOffset) % 7;
+    const fallbackDay = DAYS_ORDER[fallbackIdx];
+    const defaultStart = fallbackOffset === 0 ? Math.min(21 * 60, Math.max(6 * 60, r1ReadyMin)) : 17 * 60;
+    return {
+      dayIdx: fallbackIdx,
+      day: fallbackDay,
+      picked: {
+        startMin: defaultStart,
+        endMin: Math.min(24 * 60, defaultStart + durationMins),
+        reason: `${fallbackDay} · Tight schedule fallback`,
+      },
+      offsetFromClass: fallbackOffset,
+    };
+  };
+
+  // Pass 1 (+0d): Same Day after class + travel buffer; if packed, spill to +1d morning
+  let r1Idx = classIdx;
+  let r1Day = DAYS_ORDER[r1Idx];
   let r1Cands = findDayCandidates({
     slots: activeSlots,
     day: r1Day,
@@ -812,11 +877,12 @@ export function suggestThreeStepRevisionLoop(options: {
   });
   let r1Note =
     classSlot.mode === 'physical'
-      ? `After ${formatDuration(afterCommuteMins)} commute home`
-      : 'Right after online class finishes';
+      ? `Same day · after ${formatDuration(afterCommuteMins)} commute`
+      : 'Same day · right after class';
 
   if (r1Cands.length === 0) {
-    r1Day = DAYS_ORDER[(classIdx + 1) % 7];
+    r1Idx = (classIdx + 1) % 7;
+    r1Day = DAYS_ORDER[r1Idx];
     r1Cands = findDayCandidates({
       slots: activeSlots,
       day: r1Day,
@@ -835,7 +901,7 @@ export function suggestThreeStepRevisionLoop(options: {
         importance: 'high',
       });
     }
-    r1Note = 'Next morning after getting home late';
+    r1Note = 'Next morning · late return shift';
   }
 
   const r1Picked = r1Cands[0] ?? {
@@ -843,95 +909,93 @@ export function suggestThreeStepRevisionLoop(options: {
     endMin: Math.min(22 * 60 + r1Mins, Math.max(6 * 60, r1ReadyMin) + r1Mins),
     reason: r1Note,
   };
-
-  const extraBusyByDay: Partial<Record<DayOfWeek, BusyInterval[]>> = {
-    [r1Day]: [
-      {
-        startMin: r1Picked.startMin,
-        endMin: r1Picked.endMin,
-        kind: 'slot',
-      },
-    ],
-  };
-
-  const r2Day = DAYS_ORDER[(classIdx + 3) % 7];
-  let r2Cands = findDayCandidates({
-    slots: activeSlots,
-    day: r2Day,
-    durationMins: r2Mins,
-    pref: 'any',
-    minStartAfterMin: 0,
-    extraBusy: extraBusyByDay[r2Day] ?? [],
-  });
-  if (r2Cands.length === 0) {
-    const fallbackDay = DAYS_ORDER[(classIdx + 4) % 7];
-    r2Cands = findDayCandidates({
-      slots: activeSlots,
-      day: fallbackDay,
-      durationMins: r2Mins,
-      pref: 'any',
-      minStartAfterMin: 0,
-    });
-  }
-  const r2Picked = r2Cands[0] ?? {
-    startMin: 16 * 60,
-    endMin: 16 * 60 + r2Mins,
-    reason: `${r2Day} · 3 days after class`,
-  };
-  extraBusyByDay[r2Day] = [
-    ...(extraBusyByDay[r2Day] ?? []),
-    { startMin: r2Picked.startMin, endMin: r2Picked.endMin, kind: 'slot' },
+  usedDayIndices.add(r1Idx);
+  extraBusyByDay[r1Day] = [
+    ...(extraBusyByDay[r1Day] ?? []),
+    { startMin: r1Picked.startMin, endMin: r1Picked.endMin, kind: 'slot' },
   ];
 
-  const r3Day = DAYS_ORDER[(classIdx + 6) % 7];
-  const r3Cands = findDayCandidates({
-    slots: activeSlots,
-    day: r3Day,
-    durationMins: r3Mins,
-    pref: 'any',
-    minStartAfterMin: 0,
-    extraBusy: extraBusyByDay[r3Day] ?? [],
-  });
-  const r3Picked = r3Cands[0] ?? {
-    startMin: 19 * 60,
-    endMin: 19 * 60 + r3Mins,
-    reason: `${r3Day} · Day before next class`,
-  };
+  // Pass 2 (+1d): Next Day — strictly NO MERGE if Pass 1 spilled onto +1d; move to first open day in cycle (+2d, +3d...)
+  const r2Res = pickFirstFreeDayInCycle([1, 2, 3, 5, 4, 6], r2Mins, 'any');
+  usedDayIndices.add(r2Res.dayIdx);
+  extraBusyByDay[r2Res.day] = [
+    ...(extraBusyByDay[r2Res.day] ?? []),
+    { startMin: r2Res.picked.startMin, endMin: r2Res.picked.endMin, kind: 'slot' },
+  ];
 
+  // Pass 3 (+4d): Mid-cycle recall — fourth day after class (+4d), or nearest free unmerged day
+  const r3Res = pickFirstFreeDayInCycle([4, 3, 5, 2, 6, 1], r3Mins, 'any');
+  usedDayIndices.add(r3Res.dayIdx);
+  extraBusyByDay[r3Res.day] = [
+    ...(extraBusyByDay[r3Res.day] ?? []),
+    { startMin: r3Res.picked.startMin, endMin: r3Res.picked.endMin, kind: 'slot' },
+  ];
+
+  // Pass 4 (+6d): Final synthesis — sixth day after class (+6d), or nearest free unmerged day
+  const r4Res = pickFirstFreeDayInCycle([6, 5, 4, 3, 2, 1], r4Mins, 'any');
+  usedDayIndices.add(r4Res.dayIdx);
+
+  const nowTs = Date.now();
   return {
     r1: {
-      id: `r1-${Date.now()}`,
+      id: `r1-${nowTs}`,
       day: r1Day,
       startTime: minutesToHHMM(r1Picked.startMin),
       endTime: minutesToHHMM(r1Picked.endMin),
       durationMins: r1Mins,
-      reason: `Quick R1 · ${r1Note} (${formatTime12h(minutesToHHMM(r1Picked.startMin))})`,
+      reason: `Fresh Spark · ${r1Note} (${formatTime12h(minutesToHHMM(r1Picked.startMin))})`,
       autoBlock: autoBlockDefault,
       revisionStage: 'r1',
       note: r1Note,
     },
     r2: {
-      id: `r2-${Date.now() + 1}`,
-      day: r2Day,
-      startTime: minutesToHHMM(r2Picked.startMin),
-      endTime: minutesToHHMM(r2Picked.endMin),
+      id: `r2-${nowTs + 1}`,
+      day: r2Res.day,
+      startTime: minutesToHHMM(r2Res.picked.startMin),
+      endTime: minutesToHHMM(r2Res.picked.endMin),
       durationMins: r2Mins,
-      reason: `Deep R2 (3 days later) · ${r2Picked.reason}`,
+      reason:
+        r2Res.offsetFromClass === 1
+          ? `24h Recall (+1d) · ${r2Res.picked.reason}`
+          : `24h Recall (shifted +${r2Res.offsetFromClass}d · no overlap) · ${r2Res.picked.reason}`,
       autoBlock: autoBlockDefault,
       revisionStage: 'r2',
     },
     r3: {
-      id: `r3-${Date.now() + 2}`,
-      day: r3Day,
-      startTime: minutesToHHMM(r3Picked.startMin),
-      endTime: minutesToHHMM(r3Picked.endMin),
+      id: `r3-${nowTs + 2}`,
+      day: r3Res.day,
+      startTime: minutesToHHMM(r3Res.picked.startMin),
+      endTime: minutesToHHMM(r3Res.picked.endMin),
       durationMins: r3Mins,
-      reason: `Warm-Up R3 (day before class) · ${r3Picked.reason}`,
+      reason: `Fade Guard (+${r3Res.offsetFromClass}d) · ${r3Res.picked.reason}`,
       autoBlock: autoBlockDefault,
       revisionStage: 'r3',
     },
+    r4: {
+      id: `r4-${nowTs + 3}`,
+      day: r4Res.day,
+      startTime: minutesToHHMM(r4Res.picked.startMin),
+      endTime: minutesToHHMM(r4Res.picked.endMin),
+      durationMins: r4Mins,
+      reason: `Pre-Class Lock (+${r4Res.offsetFromClass}d) · ${r4Res.picked.reason}`,
+      autoBlock: autoBlockDefault,
+      revisionStage: 'r4',
+    },
   };
 }
+
+export const suggestThreeStepRevisionLoop = (options: {
+  classSlot: TimetableSlot;
+  allSlots: TimetableSlot[];
+  r1Mins: number;
+  r2Mins: number;
+  r3Mins: number;
+  r4Mins?: number;
+  autoBlockDefault: boolean;
+  fridayWeekMode?: FridayWeekMode;
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
+}) => suggestRecallCadence({ ...options, r4Mins: options.r4Mins ?? 30 });
 
 export interface SubjectWeeklyStudyStats {
   subject: SubjectId;

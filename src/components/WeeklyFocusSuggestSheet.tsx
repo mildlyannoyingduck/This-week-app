@@ -125,10 +125,10 @@ export const WeeklyFocusSuggestSheet = memo(function WeeklyFocusSuggestSheet({
         <div>
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-cyan-300">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Weekly Plan Auto-Suggest · All Tiers</span>
+            <span>Weekly Study Balance · All Tiers</span>
           </p>
           <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-[#07142B] dark:text-white">
-            Least Self-Study Focus Finder
+            Focus Balance
           </h2>
         </div>
 

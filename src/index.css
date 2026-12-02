@@ -220,43 +220,39 @@
 .ios-glass-tile {
   background-image:
     linear-gradient(
-      132deg,
-      rgba(255, 255, 255, 0.48) 0%,
-      rgba(255, 255, 255, 0.12) 28%,
-      rgba(255, 255, 255, 0) 60%
+      135deg,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.08) 34%,
+      rgba(255, 255, 255, 0) 68%
     ),
     linear-gradient(
       152deg,
-      rgba(255, 255, 255, var(--glass-alpha)) 0%,
-      rgba(234, 246, 255, var(--glass-alpha-low)) 100%
+      rgba(255, 255, 255, calc(var(--glass-alpha) * 0.92)) 0%,
+      rgba(234, 246, 255, calc(var(--glass-alpha-low) * 0.90)) 100%
     );
-  border: 1.3px solid rgba(255, 255, 255, var(--glass-border-light));
+  border: 1px solid rgba(255, 255, 255, calc(var(--glass-border-light) * 0.82));
   box-shadow:
-    0 8px 20px rgba(14, 48, 122, 0.09),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
-    inset 1px 0 0 rgba(255, 255, 255, 0.62),
-    inset 0 -1.5px 2px rgba(2, 132, 199, 0.12);
+    0 4px 14px rgba(14, 48, 122, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
 .dark .ios-glass-tile {
   background-image:
     linear-gradient(
-      132deg,
-      rgba(165, 243, 252, 0.22) 0%,
-      rgba(56, 189, 248, 0.06) 30%,
-      rgba(16, 185, 129, 0) 62%
+      135deg,
+      rgba(165, 243, 252, 0.14) 0%,
+      rgba(56, 189, 248, 0.04) 36%,
+      rgba(16, 185, 129, 0) 66%
     ),
     linear-gradient(
       152deg,
-      rgba(12, 44, 114, var(--glass-dark-alpha)) 0%,
-      rgba(5, 19, 58, var(--glass-dark-alpha-low)) 100%
+      rgba(12, 44, 114, calc(var(--glass-dark-alpha) * 0.88)) 0%,
+      rgba(5, 19, 58, calc(var(--glass-dark-alpha-low) * 0.88)) 100%
     );
-  border: 1.3px solid rgba(147, 226, 255, calc(var(--glass-border-dark) * 0.78));
+  border: 1px solid rgba(147, 226, 255, calc(var(--glass-border-dark) * 0.54));
   box-shadow:
-    0 10px 24px rgba(1, 5, 18, 0.50),
-    inset 0 1.5px 0 rgba(224, 247, 254, 0.42),
-    inset 1px 0 0 rgba(165, 243, 252, 0.22),
-    inset 0 -1.5px 2px rgba(34, 211, 238, 0.16);
+    0 6px 18px rgba(1, 5, 18, 0.36),
+    inset 0 1px 0 rgba(224, 247, 254, 0.28);
 }
 
 /* Sculpted Maximum Optical Refraction Hero Stage */
@@ -865,17 +861,27 @@
   animation: none !important;
 }
 
-/* Instant GPU-composited bottom sheet & view animations.
- * Using `backwards` fill without permanent `will-change` ensures zero lingering
- * `transform` containing blocks after the 150-180ms entrance completes. */
+/* Fluid GPU-composited sheet, tab, accordion & micro-interaction animations.
+ * Critically-damped curves (`cubic-bezier(0.22, 1, 0.36, 1)`) avoid rubber-band jitter. */
 @keyframes sheetSlideIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 22px, 0);
+    transform: translate3d(0, 24px, 0) scale(0.988);
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes sheetSlideOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.985);
   }
 }
 
@@ -888,10 +894,19 @@
   }
 }
 
+@keyframes scrimFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes overlayEnter {
   from {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.988);
+    transform: translate3d(0, 14px, 0) scale(0.99);
   }
   to {
     opacity: 1;
@@ -902,11 +917,7 @@
 @keyframes tabEnterRight {
   0% {
     opacity: 0;
-    transform: translate3d(28px, 0, 0) scale(0.97);
-  }
-  72% {
-    opacity: 1;
-    transform: translate3d(-3px, 0, 0) scale(1.004);
+    transform: translate3d(22px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -917,11 +928,7 @@
 @keyframes tabEnterLeft {
   0% {
     opacity: 0;
-    transform: translate3d(-28px, 0, 0) scale(0.97);
-  }
-  72% {
-    opacity: 1;
-    transform: translate3d(3px, 0, 0) scale(1.004);
+    transform: translate3d(-22px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -932,7 +939,7 @@
 @keyframes panelFadeSlide {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.985);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
@@ -942,24 +949,23 @@
 
 @keyframes checkPop {
   0% {
-    transform: scale(0.74);
-  }
-  55% {
-    transform: scale(1.18);
+    transform: scale(0.76);
+    opacity: 0.5;
   }
   100% {
     transform: scale(1);
+    opacity: 1;
   }
 }
 
 @keyframes xpFloatUp {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.86);
+    transform: translate3d(0, 8px, 0) scale(0.92);
   }
   20% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.04);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   80% {
     opacity: 1;
@@ -967,18 +973,14 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -16px, 0) scale(0.94);
+    transform: translate3d(0, -16px, 0) scale(0.96);
   }
 }
 
 @keyframes cardCascadeIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.972);
-  }
-  75% {
-    opacity: 1;
-    transform: translate3d(0, -2px, 0) scale(1.003);
+    transform: translate3d(0, 14px, 0);
   }
   100% {
     opacity: 1;
@@ -1011,12 +1013,8 @@
 
 @keyframes springPop {
   0% {
-    transform: scale(0.82);
-    opacity: 0.55;
-  }
-  60% {
-    transform: scale(1.08);
-    opacity: 1;
+    transform: scale(0.9);
+    opacity: 0;
   }
   100% {
     transform: scale(1);
@@ -1025,32 +1023,40 @@
 }
 
 .animate-sheet-in {
-  animation: sheetSlideIn 190ms cubic-bezier(0.22, 1.15, 0.36, 1) backwards;
+  animation: sheetSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-sheet-out {
+  animation: sheetSlideOut 185ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .animate-scrim-in {
-  animation: scrimFadeIn 140ms ease-out backwards;
+  animation: scrimFadeIn 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-scrim-out {
+  animation: scrimFadeOut 180ms ease-out forwards;
 }
 
 .animate-overlay-in {
-  animation: overlayEnter 220ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
+  animation: overlayEnter 270ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-tab-right {
-  animation: tabEnterRight 260ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
+  animation: tabEnterRight 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-tab-left {
-  animation: tabEnterLeft 260ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
+  animation: tabEnterLeft 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-panel-in {
-  animation: panelFadeSlide 210ms cubic-bezier(0.22, 1.1, 0.36, 1) backwards;
+  animation: panelFadeSlide 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-card-cascade {
-  animation: cardCascadeIn 280ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 38ms);
+  animation: cardCascadeIn 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 32ms);
 }
 
 .animate-glint-pass {
@@ -1067,33 +1073,57 @@
   inset: 0;
   width: 55%;
   background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.55) 50%, transparent 100%);
-  animation: liquidWaveFlow 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: liquidWaveFlow 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   pointer-events: none;
 }
 
+.liquid-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.liquid-accordion.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.liquid-accordion-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.liquid-bar {
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .animate-spring-pop {
-  animation: springPop 260ms cubic-bezier(0.22, 1.18, 0.36, 1) backwards;
+  animation: springPop 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-check-pop {
-  animation: checkPop 230ms cubic-bezier(0.22, 1.18, 0.36, 1) backwards;
+  animation: checkPop 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-xp-float {
-  animation: xpFloatUp 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: xpFloatUp 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .sheet-scroll {
   -webkit-overflow-scrolling: touch;
 }
 
-/* Crisp mobile touch response & off-screen list paint skipping */
+/* Weighted silky touch response */
 .tactile-press {
-  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1), opacity 130ms ease;
+  transition:
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
 }
 
 .tactile-press:active {
-  transform: scale(0.965);
+  transform: scale(0.972);
+  transition-duration: 85ms;
 }
 
 .perf-card {

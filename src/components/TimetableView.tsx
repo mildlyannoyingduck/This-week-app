@@ -62,7 +62,7 @@ import {
 } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
 import { CrystalWandIcon } from './CrystalIcons';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
 interface TimetableViewProps {
@@ -871,33 +871,21 @@ export const TimetableView = memo(function TimetableView({
           <p className="mt-0.5 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
             {slots.length === 0
               ? '24h schedule · online & 2h physical transit aware'
-              : 'Hold & drag any slot to reschedule · tap to edit or plan revise loops'}
+              : 'Hold & drag any slot to reschedule · tap to edit or set Recall Cadence'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="ios-glass relative grid grid-cols-2 items-center rounded-full p-1">
-            {(['grid', 'day'] as const).map((mode) => {
-              const active = viewMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    haptics.tick();
-                    setViewMode(mode);
-                  }}
-                  className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                      : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                  }`}
-                >
-                  {mode === 'grid' ? 'Week Grid' : 'Day List'}
-                </button>
-              );
-            })}
-          </div>
+          <LiquidSegmentedControl
+            options={[
+              { id: 'grid', label: 'Grid' },
+              { id: 'day', label: 'Day' },
+            ]}
+            value={viewMode}
+            onChange={(val) => setViewMode(val)}
+            size="md"
+            className="min-w-[144px]"
+          />
 
           {onOpenAutoPlanDay && (
             <button
@@ -909,7 +897,7 @@ export const TimetableView = memo(function TimetableView({
               className="ios-glass-control ios-glass-prism-rim tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold text-sky-700 whitespace-nowrap shrink-0 dark:text-cyan-200"
             >
               <CrystalWandIcon className="h-4 w-4" />
-              <span>Auto-Plan</span>
+              <span>Day Builder</span>
             </button>
           )}
 
@@ -1699,20 +1687,15 @@ export const TimetableView = memo(function TimetableView({
                                   )}
                                   {slot.isRescueSlot && (
                                     <span className="rounded-full bg-amber-500/25 px-1 text-[8px] font-bold text-amber-800 dark:text-amber-200">
-                                      1xR
+                                      CB
                                     </span>
                                   )}
                                   {slot.rescheduleLocked && (
                                     <span className="rounded-full bg-rose-500/25 px-1 text-[8px] font-bold text-rose-700 dark:text-rose-200">
-                                      LOCK
+                                      2nd
                                     </span>
                                   )}
-                                  {slot.specificDateISO && !slot.isRescueSlot && (
-                                    <span className="rounded-full bg-white/40 px-1 text-[8.5px] font-bold leading-tight dark:bg-blue-400/20">
-                                      1x
-                                    </span>
-                                  )}
-                                  {slot.autoBlock && (
+                                  {slot.autoBlock && !compact && (
                                     <Lock className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-75" />
                                   )}
                                   {!slot.rescheduleLocked && (
@@ -2497,19 +2480,19 @@ export const TimetableView = memo(function TimetableView({
           </div>
         )}
 
-        {/* 3-Step Revise Loop Option on Classes (Skipped for School) */}
+        {/* 4-Pass Recall Cadence Option on Classes (Skipped for School) */}
         {category === 'class' && !selectedPreset.isSchool && !editingSlotId && (
           <div className="ios-glass-control mt-3 flex items-center justify-between rounded-full px-4 py-3">
             <div className="flex items-center gap-2">
               <RefreshCw className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-300" />
               <span className="text-xs font-medium text-[#07142B] dark:text-white">
-                Suggest 3 Revise Sessions (30m · 1h · 30m)
+                4-Pass Recall Cadence (+0 · +1 · +4 · +6d, 30m)
               </span>
             </div>
             <LiquidSwitch
               checked={planReviseLoop}
               onToggle={() => setPlanReviseLoop((v) => !v)}
-              ariaLabel="Toggle 3-Step Revise Loop"
+              ariaLabel="Toggle 4-Pass Recall Cadence"
             />
           </div>
         )}
@@ -2535,7 +2518,7 @@ export const TimetableView = memo(function TimetableView({
             className="ios-glass-control mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full text-xs font-semibold text-blue-700 transition-transform duration-100 active:scale-[0.98] dark:text-cyan-200"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Plan / Refresh 3-Step Revise Loop</span>
+            <span>Plan / Refresh 4-Pass Recall Cadence</span>
           </button>
         )}
 

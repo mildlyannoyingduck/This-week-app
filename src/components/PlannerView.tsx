@@ -47,7 +47,7 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeTaskReward } from '../utils/progressionEngine';
 import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 import {
   LinkedSlotTimelineEntry,
@@ -680,77 +680,64 @@ export const PlannerView = memo(function PlannerView({
         if (draggingId) setDraggingId(null);
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="heading-balance text-2xl font-semibold tracking-tight text-[#07142B] dark:text-white">
-            Planner
-          </h1>
-          <p className="mt-0.5 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
-            {plannerMode === 'queue'
-              ? 'Day-by-day study series, class homework, deadlines & smart gap scheduling'
-              : 'Turn any of the 35 A/L Biology, Physics & Chemistry units into a multi-day series'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="ios-glass grid grid-cols-2 items-center rounded-full p-1">
-            {(
-              [
-                { id: 'queue', label: 'Series' },
-                { id: 'units', label: 'Units (35)' },
-              ] as { id: PlannerMode; label: string }[]
-            ).map((m) => {
-              const active = plannerMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.tick();
-                    setPlannerMode(m.id);
-                  }}
-                  className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
-                      : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              );
-            })}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h1 className="heading-balance text-2xl font-semibold tracking-tight text-[#07142B] dark:text-white">
+              Planner
+            </h1>
+            <p className="mt-0.5 truncate text-xs text-[#0B234A]/70 dark:text-sky-200/75">
+              {plannerMode === 'queue'
+                ? 'Day-by-day study series, homework & deadlines'
+                : 'Turn any of the 35 A/L units into a multi-day series'}
+            </p>
           </div>
 
           <button
             type="button"
-            onClick={() => {
-              haptics.tap();
-              onOpenWeeklyFocusSuggest();
-            }}
-            title="Auto-suggest least self-study focused subject & task for this week"
-            className="ios-glass-control tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap shrink-0"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Auto-Suggest</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenCreate(undefined, undefined, 'homework')}
-            className="ios-glass-control tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/45 px-3.5 text-xs font-semibold text-amber-800 dark:border-amber-400/40 dark:text-amber-200 whitespace-nowrap shrink-0"
-          >
-            <ClipboardList className="h-3.5 w-3.5" />
-            <span>+ Homework</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => handleOpenCreate(undefined, undefined, 'task')}
-            className="tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500 whitespace-nowrap shrink-0"
+            className="tactile-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Create Series</span>
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LiquidSegmentedControl
+            options={[
+              { id: 'queue', label: 'Series' },
+              { id: 'units', label: 'Units (35)' },
+            ]}
+            value={plannerMode}
+            onChange={(val) => setPlannerMode(val)}
+            size="sm"
+            className="min-w-[180px]"
+          />
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onOpenWeeklyFocusSuggest();
+              }}
+              title="Find the subject needing more self-study focus this week"
+              className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Suggest Focus</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenCreate(undefined, undefined, 'homework')}
+              className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-amber-500/45 px-3 text-xs font-semibold text-amber-800 dark:border-amber-400/40 dark:text-amber-200 whitespace-nowrap shrink-0"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              <span>+ Homework</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -790,7 +777,7 @@ export const PlannerView = memo(function PlannerView({
               <p className="tabular-nums text-lg font-bold text-orange-600 dark:text-orange-300">
                 {needsSlotCount}
               </p>
-              <p className="text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">Needs Slot</p>
+              <p className="text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">Unscheduled</p>
             </div>
             <div>
               <p className="tabular-nums text-lg font-bold text-emerald-700 dark:text-emerald-300">
@@ -851,7 +838,7 @@ export const PlannerView = memo(function PlannerView({
 
                 <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/40 dark:bg-sky-300/15">
                   <div
-                    className={`h-full rounded-full transition-[width] duration-300 ${meta.bar}`}
+                    className={`liquid-bar h-full rounded-full ${meta.bar}`}
                     style={{ width: `${Math.max(8, item.barPct)}%` }}
                   />
                 </div>
@@ -1075,7 +1062,7 @@ export const PlannerView = memo(function PlannerView({
                 [
                   { id: 'active', label: `Active (${activeTasksCount})` },
                   { id: 'homework', label: `Homework (${activeHomeworkCount})` },
-                  { id: 'needs-slot', label: `Needs Slot (${needsSlotCount})` },
+                  { id: 'needs-slot', label: `Unscheduled (${needsSlotCount})` },
                   { id: 'completed', label: `Done (${completedTasksCount})` },
                 ] as { id: TaskFilterTab; label: string }[]
               ).map((tab) => {
@@ -2045,9 +2032,9 @@ export const PlannerView = memo(function PlannerView({
       >
         {partialSlotTarget && (
           <>
-            <h3 className="text-base font-semibold">Mark Slot Incomplete</h3>
+            <h3 className="text-base font-semibold">Log Partial Progress</h3>
             <p className="mt-0.5 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
-              Log how much you studied in this session—your task stays open to keep dragging.
+              Log how much you studied in this session—your series stays open to reschedule.
             </p>
             <div className="mt-4 flex items-center gap-2">
               <input
@@ -2080,7 +2067,7 @@ export const PlannerView = memo(function PlannerView({
                 }}
                 className="min-h-[44px] flex-1 rounded-full bg-orange-500 text-xs font-semibold text-white transition-transform duration-100 active:scale-95"
               >
-                Save Incomplete
+                Save Progress
               </button>
             </div>
           </>

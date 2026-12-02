@@ -118,7 +118,7 @@ export const AutoPlanDaySheet = memo(function AutoPlanDaySheet({
             </span>
             <div>
               <h2 className="text-base font-bold tracking-tight text-[#07142B] dark:text-white">
-                Auto-Plan the Day
+                Day Builder
               </h2>
               <p className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
                 All Tiers Unlocked · {formatShortDateISO(initialPlan.dateISO)} ({initialPlan.day})
@@ -130,7 +130,7 @@ export const AutoPlanDaySheet = memo(function AutoPlanDaySheet({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Auto-Plan Day"
+          aria-label="Close Day Builder"
           className="ios-glass-control tactile-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#07142B] dark:text-white"
         >
           <X className="h-4 w-4" />

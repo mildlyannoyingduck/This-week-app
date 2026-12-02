@@ -5,7 +5,7 @@ import { PaperEntry, PaperFormat, PaperReviewStatus, StudyChecklistItem, StudyTa
 import { getTodayISO } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
 import { computePaperReviewReward } from '../utils/progressionEngine';
-import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 
 interface PapersViewProps {
   papers: PaperEntry[];
@@ -443,34 +443,18 @@ export const PapersView = memo(function PapersView({
               )}
             </div>
 
-            <div className="ios-glass relative flex items-center gap-1 rounded-full p-1">
-              {(
-                [
-                  { id: 'combined', label: 'All' },
-                  { id: 'part1', label: 'Part I' },
-                  { id: 'part2', label: 'Part II' },
-                ] as { id: SeriesMode; label: string }[]
-              ).map((mode) => {
-                const active = seriesMode === mode.id;
-                return (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      setSeriesMode(mode.id);
-                    }}
-                    className={`min-h-[30px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 ${
-                      active
-                        ? SUBJECT_ACTIVE_BTN[subjectFilter]
-                        : 'text-[#0B234A]/70 dark:text-sky-100/80'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                );
-              })}
-            </div>
+            <LiquidSegmentedControl
+              options={[
+                { id: 'combined', label: 'All' },
+                { id: 'part1', label: 'Part I' },
+                { id: 'part2', label: 'Part II' },
+              ]}
+              value={seriesMode}
+              onChange={(val) => setSeriesMode(val)}
+              size="sm"
+              activeClassName={SUBJECT_ACTIVE_BTN[subjectFilter]}
+              className="min-w-[190px]"
+            />
           </div>
 
           <div key={chartAnimKey} className="animate-panel-in mt-4">
@@ -681,7 +665,7 @@ export const PapersView = memo(function PapersView({
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                   <div
                     style={{ width: `${p1Avg}%` }}
-                    className={`h-full rounded-full transition-[width] duration-300 ease-out ${meta.bar}`}
+                    className={`liquid-bar h-full rounded-full ${meta.bar}`}
                   />
                 </div>
               </div>
@@ -694,7 +678,7 @@ export const PapersView = memo(function PapersView({
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                   <div
                     style={{ width: `${p2Avg}%` }}
-                    className={`h-full rounded-full transition-[width] duration-300 ease-out ${meta.bar}`}
+                    className={`liquid-bar h-full rounded-full ${meta.bar}`}
                   />
                 </div>
               </div>
@@ -711,7 +695,7 @@ export const PapersView = memo(function PapersView({
               <Sparkles className={`h-3.5 w-3.5 ${meta.text}`} />
               <span>
                 {reviewChainActive
-                  ? 'Review Chain & Weak-Topic Radar (1.5× XP Active)'
+                  ? 'Weak-Spot Radar (1.5× XP Active)'
                   : `Most Missed ${meta.short} Units`}
               </span>
             </span>
@@ -729,7 +713,7 @@ export const PapersView = memo(function PapersView({
                   }}
                   className="rounded-full bg-cyan-500/15 px-2.5 py-1 text-[10.5px] font-bold text-blue-700 dark:text-cyan-300"
                 >
-                  Unlock 1.5× Review Chain (Platinum)
+                  Unlock Weak-Spot Radar (Platinum)
                 </button>
               )
             )}

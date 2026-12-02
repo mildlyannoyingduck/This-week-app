@@ -1,4 +1,4 @@
-import { memo, ReactNode, TouchEvent, useEffect, useRef } from 'react';
+import { memo, ReactNode, TouchEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { haptics } from '../utils/haptics';
 
@@ -28,7 +28,7 @@ export const LiquidSwitch = memo(function LiquidSwitch({
         haptics.tick();
         onToggle();
       }}
-      className={`relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 active:scale-95 ${
+      className={`relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-220 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 active:scale-95 ${
         checked
           ? `border-white/75 ${activeColorClass}`
           : 'border-white/55 bg-blue-400/18 dark:border-sky-300/25 dark:bg-sky-400/15'
@@ -38,11 +38,107 @@ export const LiquidSwitch = memo(function LiquidSwitch({
         style={{
           transform: checked ? 'translate3d(22px, 0, 0)' : 'translate3d(0, 0, 0)',
         }}
-        className="relative h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(7,20,43,0.28),inset_0_-1px_1px_rgba(59,130,246,0.22)] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+        className="relative h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(7,20,43,0.28),inset_0_-1px_1px_rgba(59,130,246,0.22)] transition-transform duration-260 ease-[cubic-bezier(0.22,1,0.36,1)]"
       >
         <span className="absolute left-1 top-1 h-1.5 w-2 rounded-full bg-sky-100/90" />
       </span>
     </button>
+  );
+});
+
+export interface LiquidSegmentedOption<T extends string> {
+  id: T;
+  label: string;
+}
+
+interface LiquidSegmentedControlProps<T extends string> {
+  options: LiquidSegmentedOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  className?: string;
+  size?: 'sm' | 'md';
+  activeClassName?: string;
+}
+
+/**
+ * Fluid gliding-capsule segmented control (GPU translate3d, 60fps across mobile & desktop)
+ */
+export function LiquidSegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  className = '',
+  size = 'sm',
+  activeClassName = 'bg-blue-600 shadow-sm dark:bg-blue-500',
+}: LiquidSegmentedControlProps<T>) {
+  const count = Math.max(1, options.length);
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((o) => o.id === value),
+  );
+
+  const heightCls = size === 'md' ? 'min-h-[38px] text-xs' : 'min-h-[32px] text-[11.5px]';
+
+  return (
+    <div
+      style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+      className={`ios-glass-control relative grid items-center rounded-full p-1 ${className}`}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          width: `calc((100% - 8px) / ${count})`,
+          transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+        }}
+        className={`pointer-events-none absolute bottom-1 left-1 top-1 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${activeClassName}`}
+      />
+      {options.map((opt) => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => {
+              if (!active) {
+                haptics.tick();
+                onChange(opt.id);
+              }
+            }}
+            className={`relative z-10 flex ${heightCls} items-center justify-center rounded-full px-3 font-semibold whitespace-nowrap transition-colors duration-200 active:scale-[0.97] ${
+              active
+                ? 'text-white'
+                : 'text-[#0B234A]/75 hover:text-[#07142B] dark:text-sky-200/80 dark:hover:text-white'
+            }`}
+          >
+            <span className="truncate">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface LiquidAccordionProps {
+  open: boolean;
+  children: ReactNode;
+  className?: string;
+}
+
+/**
+ * Smooth CSS-Grid accordion expand/collapse without height jumps
+ */
+export const LiquidAccordion = memo(function LiquidAccordion({
+  open,
+  children,
+  className = '',
+}: LiquidAccordionProps) {
+  return (
+    <div
+      aria-hidden={!open}
+      className={`liquid-accordion ${open ? 'is-open' : ''} ${className}`}
+    >
+      <div className="liquid-accordion-inner">{children}</div>
+    </div>
   );
 });
 
@@ -60,10 +156,9 @@ let openSheetLockCount = 0;
 let savedBodyOverflow = '';
 
 /**
- * Viewport-Portaled Modal / Bottom Sheet:
+ * Viewport-Portaled Modal / Bottom Sheet with fluid enter + exit glides:
  * - Portals into `document.body` so ancestor tab/panel transforms NEVER trap `position: fixed`.
- * - Flex-column `max-h-[86dvh]` layout with internal `overscroll-contain` scroll + optional pinned `footer`
- *   ensuring zero vertical cutoff on shorter Android screens & WebViews.
+ * - Flex-column `max-h-[86dvh]` layout with internal `overscroll-contain` scroll + optional pinned `footer`.
  */
 export function CrystalSheet({
   open,
@@ -74,10 +169,28 @@ export function CrystalSheet({
   footer,
   children,
 }: CrystalSheetProps) {
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
   const panelRef = useRef<HTMLDivElement>(null);
   const startYRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const deltaYRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const t = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, 185);
+    return () => window.clearTimeout(t);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -104,7 +217,7 @@ export function CrystalSheet({
     };
   }, [open, onClose]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (!rendered || typeof document === 'undefined') return null;
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
@@ -118,8 +231,9 @@ export function CrystalSheet({
 
   const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
     if (startYRef.current === null || e.touches.length !== 1 || !panelRef.current) return;
-    const dy = Math.max(0, e.touches[0].clientY - startYRef.current);
-    deltaYRef.current = dy;
+    const rawDy = e.touches[0].clientY - startYRef.current;
+    const dy = rawDy >= 0 ? rawDy : rawDy * 0.14;
+    deltaYRef.current = rawDy;
     panelRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
   };
 
@@ -129,13 +243,13 @@ export function CrystalSheet({
     const velocity = dy / elapsed;
     startYRef.current = null;
     deltaYRef.current = 0;
-    if (dy > 76 || (dy > 32 && velocity > 0.48)) {
+    if (dy > 76 || (dy > 32 && velocity > 0.45)) {
       haptics.tick();
       onClose();
       return;
     }
     if (panelRef.current) {
-      panelRef.current.style.transition = 'transform 165ms cubic-bezier(0.16, 1, 0.3, 1)';
+      panelRef.current.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
       panelRef.current.style.transform = '';
     }
   };
@@ -144,9 +258,9 @@ export function CrystalSheet({
     <div
       role="dialog"
       aria-modal="true"
-      className={`animate-scrim-in fixed inset-0 ${zIndexClass} flex items-end justify-center overscroll-contain sm:items-center sm:p-4 ${scrimClassName}`}
+      className={`${closing ? 'animate-scrim-out pointer-events-none' : 'animate-scrim-in'} fixed inset-0 ${zIndexClass} flex items-end justify-center overscroll-contain sm:items-center sm:p-4 ${scrimClassName}`}
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !closing) {
           haptics.tick();
           onClose();
         }
@@ -154,7 +268,7 @@ export function CrystalSheet({
     >
       <div
         ref={panelRef}
-        className={`animate-sheet-in ios-glass-modal flex max-h-[86dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] text-[#07142B] dark:text-white sm:max-h-[88dvh] sm:rounded-[34px]`}
+        className={`${closing ? 'animate-sheet-out' : 'animate-sheet-in'} ios-glass-modal flex max-h-[86dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] text-[#07142B] dark:text-white sm:max-h-[88dvh] sm:rounded-[34px]`}
       >
         <div
           onTouchStart={handleTouchStart}

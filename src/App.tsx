@@ -14,6 +14,7 @@ import { BottomNav } from './components/BottomNav';
 import { DayView } from './components/DayView';
 import { LeagueCrest } from './components/LeagueCrest';
 import { LiquidRefractionDefs } from './components/LiquidRefractionDefs';
+import type { BounceBackApplyPayload } from './components/BounceBackSheet';
 import type { PendingCheckInItem } from './components/SlotCheckInModal';
 import type { SmartSlotPickerPayload } from './components/SmartSlotPickerSheet';
 import { TopBar } from './components/TopBar';
@@ -26,6 +27,9 @@ const AutoPlanDaySheet = lazy(() =>
 );
 const CountdownView = lazy(() =>
   import('./components/CountdownView').then((m) => ({ default: m.CountdownView })),
+);
+const BounceBackSheet = lazy(() =>
+  import('./components/BounceBackSheet').then((m) => ({ default: m.BounceBackSheet })),
 );
 const FocusRushSheet = lazy(() =>
   import('./components/FocusRushSheet').then((m) => ({ default: m.FocusRushSheet })),
@@ -104,6 +108,7 @@ import { AutoPlanDraftBlock } from './utils/autoPlanDay';
 import {
   addDaysISO,
   diffDaysISO,
+  formatShortDateISO,
   getCurrentWeekDays,
   getDayOfWeek,
   getMondayISOForDate,
@@ -245,6 +250,7 @@ export default function App() {
   const [examCountdownOpen, setExamCountdownOpen] = useState<boolean>(false);
   const [weeklyFocusSuggestOpen, setWeeklyFocusSuggestOpen] = useState<boolean>(false);
   const [autoPlanOpen, setAutoPlanOpen] = useState<boolean>(false);
+  const [bounceBackOpen, setBounceBackOpen] = useState<boolean>(false);
   const [permissionsOpen, setPermissionsOpen] = useState<boolean>(false);
   const [nativePerms, setNativePerms] = useState<NativePermissionStatus | null>(null);
   const [isTimetableDragging, setIsTimetableDragging] = useState<boolean>(false);
@@ -1717,60 +1723,80 @@ export default function App() {
       const loopTaskId = existingLoop?.id ?? `task-loop-${Date.now()}`;
 
       const stageLabels: Record<RevisionStage, string> = {
-        r1: 'Quick Revise (R1)',
-        r2: 'Deep Revise (R2 · +3d)',
-        r3: 'Pre-Class Warm-Up (R3)',
+        r1: 'Fresh Spark (+0d)',
+        r2: '24h Recall (+1d)',
+        r3: 'Fade Guard (+4d)',
+        r4: 'Pre-Class Lock (+6d)',
       };
 
-      const newReviseSlots: TimetableSlot[] = (['r1', 'r2', 'r3'] as RevisionStage[]).map(
-        (stage, idx) => {
-          const sug = stages[stage];
-          return {
-            id: `slot-rev-${classSlot.id}-${stage}-${Date.now() + idx}`,
-            day: sug.day,
-            startTime: sug.startTime,
-            endTime: sug.endTime,
-            category: 'self-study',
-            subject: classSlot.subject,
-            title: `${classSlot.title}`,
-            subtitle: stageLabels[stage],
-            autoBlock: sug.autoBlock,
-            mode: 'online',
-            travelBeforeMins: 0,
-            travelAfterMins: 0,
-            linkedTaskId: loopTaskId,
-            revisionStage: stage,
-            sourceClassSlotId: classSlot.id,
-          };
-        },
-      );
+      const stageOrder: RevisionStage[] = ['r1', 'r2', 'r3', 'r4'];
+      const baseTs = Date.now();
+      const newReviseSlots: TimetableSlot[] = stageOrder.map((stage, idx) => {
+        const sug = stages[stage];
+        return {
+          id: `slot-rev-${classSlot.id}-${stage}-${baseTs + idx}`,
+          day: sug.day,
+          startTime: sug.startTime,
+          endTime: sug.endTime,
+          category: 'self-study',
+          subject: classSlot.subject,
+          title: `${classSlot.title}`,
+          subtitle: stageLabels[stage],
+          autoBlock: sug.autoBlock,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: loopTaskId,
+          revisionStage: stage,
+          seriesDayIndex: idx + 1,
+          sourceClassSlotId: classSlot.id,
+        };
+      });
 
       setSlots((prev) => [
         ...prev.filter((s) => !(s.sourceClassSlotId === classSlot.id && s.revisionStage)),
         ...newReviseSlots,
       ]);
 
+      const loopChecklist = [
+        { id: `chk-r1-${baseTs}`, text: 'Same Day · Fresh Spark quick recall (30m)', done: false, dayIndex: 1 },
+        { id: `chk-r2-${baseTs + 1}`, text: 'Next Day · 24h Recall active review (30m)', done: false, dayIndex: 2 },
+        { id: `chk-r3-${baseTs + 2}`, text: 'Day +4 · Fade Guard problem recall (30m)', done: false, dayIndex: 3 },
+        { id: `chk-r4-${baseTs + 3}`, text: 'Day +6 · Pre-Class Lock synthesis (30m)', done: false, dayIndex: 4 },
+      ];
+
       if (!existingLoop) {
         const loopTask: StudyTask = {
           id: loopTaskId,
-          title: `${classSlot.title} · 3-Step Revise`,
+          title: `${classSlot.title} · Recall Cadence`,
           subject: classSlot.subject,
           kind: 'revision-loop',
+          plannedDays: 4,
           sourceClassSlotId: classSlot.id,
+          sourceClassTitle: classSlot.title,
           defaultSessionMins: 30,
           importance: 'medium',
-          checklist: [
-            { id: `chk-r1-${Date.now()}`, text: 'R1 · Quick recall after class (30m)', done: false },
-            { id: `chk-r2-${Date.now() + 1}`, text: 'R2 · Deep revision 3 days later (1h)', done: false },
-            { id: `chk-r3-${Date.now() + 2}`, text: 'R3 · Pre-class warm-up day before (30m)', done: false },
-          ],
-          notes: `Linked to ${classSlot.day} ${classSlot.title}`,
+          checklist: loopChecklist,
+          notes: `4-Pass Recall Cadence (+0 · +1 · +4 · +6d) linked to ${classSlot.day} ${classSlot.title}`,
           status: 'active',
           order: tasks.length,
           createdAtISO: getTodayISO(),
           autoBlockDefault: classSlot.autoBlock,
         };
         setTasks((prev) => [...prev, loopTask]);
+      } else {
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === existingLoop.id
+              ? {
+                  ...t,
+                  title: `${classSlot.title} · Recall Cadence`,
+                  plannedDays: 4,
+                  notes: `4-Pass Recall Cadence (+0 · +1 · +4 · +6d) linked to ${classSlot.day} ${classSlot.title}`,
+                }
+              : t,
+          ),
+        );
       }
 
       setReviseLoopClassSlot(null);
@@ -2614,13 +2640,14 @@ export default function App() {
     const todayStr = getTodayISO(now);
     const yesterdayStr = addDaysISO(todayStr, -1);
     const currMin = now.getHours() * 60 + now.getMinutes();
+    const excusedSet = new Set(progression.excusedDateISOs ?? []);
     const queue: PendingCheckInItem[] = [];
 
     const checkDates: Array<{ dateISO: string; checkEndPassed: boolean }> = [];
-    if (yesterdayStr >= progression.checkInAnchorISO) {
+    if (yesterdayStr >= progression.checkInAnchorISO && !excusedSet.has(yesterdayStr)) {
       checkDates.push({ dateISO: yesterdayStr, checkEndPassed: false });
     }
-    if (todayStr >= progression.checkInAnchorISO) {
+    if (todayStr >= progression.checkInAnchorISO && !excusedSet.has(todayStr)) {
       checkDates.push({ dateISO: todayStr, checkEndPassed: true });
     }
 
@@ -2657,8 +2684,140 @@ export default function App() {
     now,
     progression.checkInAnchorISO,
     progression.checkIns,
+    progression.excusedDateISOs,
     slots,
   ]);
+
+  const handleApplyBounceBack = useCallback(
+    (payload: BounceBackApplyPayload) => {
+      const excusedSet = new Set(payload.excusedDateISOs);
+      const todayStr = getTodayISO(now);
+      const nowMs = Date.now();
+
+      // 1. Excuse all unlogged slots in those downtime days & protect streak
+      setProgression((prev) => {
+        const mergedExcused = Array.from(
+          new Set([...(prev.excusedDateISOs ?? []), ...payload.excusedDateISOs]),
+        ).sort();
+        const nextCheckIns = { ...prev.checkIns };
+        for (const dateISO of payload.excusedDateISOs) {
+          const dow = getDayOfWeek(parseISODateLocal(dateISO));
+          const daySlots = getActiveSlotsForSchedule(
+            slotsRef.current,
+            { anchor: fridayAnchor, overrides: fridayOverrides },
+            dateISO,
+          ).filter((s) => s.day === dow);
+          const completedSet = new Set(dailyLogsRef.current[dateISO]?.completedSlotIds ?? []);
+          for (const slot of daySlots) {
+            const key = `${dateISO}::${slot.id}`;
+            if (!nextCheckIns[key] && !completedSet.has(slot.id)) {
+              nextCheckIns[key] = {
+                key,
+                dateISO,
+                slotId: slot.id,
+                outcome: 'excused',
+                xpDelta: 0,
+                resolvedAtMs: nowMs,
+              };
+            }
+          }
+        }
+
+        const logEntry = {
+          id: `bounce-${nowMs}`,
+          timestampMs: nowMs,
+          deltaXp: 0,
+          deltaCrystals: 0,
+          label: `Bounce-Back Reset: ${payload.excusedDateISOs.length}d excused (0 XP penalty)`,
+          tone: 'comeback' as const,
+        };
+
+        return {
+          ...prev,
+          excusedDateISOs: mergedExcused,
+          checkIns: nextCheckIns,
+          history: [logEntry, ...prev.history].slice(0, 40),
+        };
+      });
+
+      // 2. Skip recurring slots on excused dates & drop uncompleted one-off self-study blocks in that window
+      setSlots((prev) =>
+        prev
+          .filter((s) => {
+            if (!s.specificDateISO || !excusedSet.has(s.specificDateISO)) return true;
+            const completed = dailyLogsRef.current[s.specificDateISO]?.completedSlotIds ?? [];
+            return completed.includes(s.id);
+          })
+          .map((s) => {
+            if (s.specificDateISO) return s;
+            const addSkips = payload.excusedDateISOs.filter((d) => {
+              const dow = getDayOfWeek(parseISODateLocal(d));
+              return s.day === dow;
+            });
+            if (addSkips.length === 0) return s;
+            return {
+              ...s,
+              skippedDates: Array.from(new Set([...(s.skippedDates ?? []), ...addSkips])),
+            };
+          }),
+      );
+
+      // 3. Add selected missed classes to Missed Work queue
+      if (payload.classSlotsToCatchUp.length > 0) {
+        setMissedItems((prev) => {
+          const existingKeys = new Set(prev.map((m) => `${m.subject}::${m.title}`));
+          const additions: MissedLessonItem[] = [];
+          payload.classSlotsToCatchUp.forEach(({ slot, dateISO }, idx) => {
+            const title = `${slot.title} (${formatShortDateISO(dateISO)})`;
+            const dupKey = `${slot.subject}::${title}`;
+            if (existingKeys.has(dupKey)) return;
+            existingKeys.add(dupKey);
+            const dur = getDurationMinutes(slot.startTime, slot.endTime);
+            additions.push({
+              id: `missed-bb-${nowMs}-${idx}`,
+              category: 'recording',
+              subject: slot.subject,
+              unitId: slot.unitId,
+              title,
+              notes: `Added from Bounce-Back (${formatShortDateISO(dateISO)})`,
+              estimatedMins: Math.max(30, dur),
+              playbackSpeed: 1.5,
+              deadlineISO: addDaysISO(todayStr, 5),
+              importance: 'high',
+              status: 'active',
+              autoBlockDefault: true,
+              createdAtISO: todayStr,
+            });
+          });
+          return [...prev, ...additions];
+        });
+      }
+
+      // 4. Shift overdue Series deadlines forward cleanly from Today
+      if (payload.shiftOverdueTasks) {
+        const shiftedDeadline = addDaysISO(todayStr, 4);
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.status === 'active' && t.deadlineISO && t.deadlineISO < todayStr
+              ? { ...t, deadlineISO: shiftedDeadline }
+              : t,
+          ),
+        );
+      }
+
+      setBounceBackOpen(false);
+      showLeagueBanner(
+        'Bounce-Back Applied · Slate Cleared',
+        'win',
+        `${payload.excusedDateISOs.length}d protected with 0 XP penalty${
+          payload.classSlotsToCatchUp.length > 0
+            ? ` · ${payload.classSlotsToCatchUp.length} class${payload.classSlotsToCatchUp.length > 1 ? 'es' : ''} queued`
+            : ''
+        }`,
+      );
+    },
+    [fridayAnchor, fridayOverrides, now, showLeagueBanner],
+  );
 
   const handleCheckInComplete = useCallback(
     (item: PendingCheckInItem) => {
@@ -3454,6 +3613,7 @@ export default function App() {
               onOpenMissedPage={handleGoToMissed}
               onOpenPapers={handleGoToPapers}
               onOpenAutoPlanDay={handleOpenAutoPlanDay}
+              onOpenBounceBack={() => setBounceBackOpen(true)}
             />
           )}
 
@@ -3585,7 +3745,7 @@ export default function App() {
                     <span>Back</span>
                   </button>
                   <span className="font-brand text-sm font-bold tracking-tight text-[#07142B] dark:text-white sm:text-base">
-                    2027 Exam Observatory
+                    Exam Countdown
                   </span>
                   <div className="w-16" aria-hidden="true" />
                 </div>
@@ -3763,6 +3923,18 @@ export default function App() {
             onClose={() => setSlotPickerState(null)}
           />
         )}
+
+        <BounceBackSheet
+          open={bounceBackOpen}
+          todayISO={liveTodayISO}
+          slots={slots}
+          dailyLogs={dailyLogs}
+          fridayAnchor={fridayAnchor}
+          fridayOverrides={fridayOverrides}
+          progression={progression}
+          onApply={handleApplyBounceBack}
+          onClose={() => setBounceBackOpen(false)}
+        />
         </Suspense>
       </div>
     </div>

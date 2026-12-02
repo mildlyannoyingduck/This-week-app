@@ -68,10 +68,10 @@ export const FocusRushSheet = memo(function FocusRushSheet({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-blue-700 dark:text-cyan-300">
-            Samsung A07 Shield &amp; 2× Focus Rush
+            Focus Shield &amp; 2× Focus Rush
           </p>
           <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-[#07142B] dark:text-white">
-            Focus Lock &amp; Rush Hub
+            Focus Lock
           </h2>
         </div>
 
