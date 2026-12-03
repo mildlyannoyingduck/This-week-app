@@ -268,6 +268,30 @@ export const SubjectCrystalIcon = memo(function SubjectCrystalIcon({
     );
   }
 
+  if (subject === 'other') {
+    // Amethyst Multi-Facet Prism
+    return (
+      <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+        <path
+          d="M12 2.8L19.6 8.6L16.7 19.6H7.3L4.4 8.6L12 2.8Z"
+          fill="#8B5CF6"
+          fillOpacity="0.22"
+          stroke="#A78BFA"
+          strokeWidth="1.75"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M12 2.8V19.6M4.4 8.6H19.6"
+          stroke="#DDD6FE"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          strokeOpacity="0.85"
+        />
+        <circle cx="12" cy="11.2" r="2.1" fill="#8B5CF6" fillOpacity="0.65" />
+      </svg>
+    );
+  }
+
   // Physics — Solar Orbital Atom & Energy Core
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">

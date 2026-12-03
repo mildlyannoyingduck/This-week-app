@@ -128,6 +128,16 @@ const SUBJECT_STAGE_THEME: Record<
     glowBorder: 'border-amber-400/55 dark:border-amber-400/40',
     quote: 'Solve first principles step by step—speed follows clarity.',
   },
+  other: {
+    orbA: 'radial-gradient(circle, rgba(139,92,246,0.38) 0%, rgba(168,85,247,0.14) 52%, transparent 76%)',
+    orbB: 'radial-gradient(circle, rgba(167,139,250,0.28) 0%, rgba(56,189,248,0.12) 52%, transparent 76%)',
+    ringGrad: ['#7C3AED', '#8B5CF6', '#C084FC'],
+    cometHex: '#DDD6FE',
+    ctaGrad: 'from-violet-600 via-purple-600 to-fuchsia-500 shadow-violet-600/30',
+    accentText: 'text-violet-700 dark:text-violet-300',
+    glowBorder: 'border-violet-400/55 dark:border-violet-400/40',
+    quote: 'Every focused session sharpens momentum across your week.',
+  },
 };
 
 function getSeriesTypeLabel(task: StudyTask): string {
@@ -1208,34 +1218,36 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    Syllabus Unit
-                  </label>
-                  <select
-                    value={task.unitId ?? ''}
-                    onChange={(e) =>
-                      onUpdateTask({ ...task, unitId: e.target.value || undefined })
-                    }
-                    className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-3.5 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
-                  >
-                    <option
-                      value=""
-                      className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                {SYLLABUS_UNITS[task.subject].length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                      Syllabus Unit
+                    </label>
+                    <select
+                      value={task.unitId ?? ''}
+                      onChange={(e) =>
+                        onUpdateTask({ ...task, unitId: e.target.value || undefined })
+                      }
+                      className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-3.5 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
                     >
-                      No Syllabus Unit
-                    </option>
-                    {SYLLABUS_UNITS[task.subject].map((u) => (
                       <option
-                        key={u.id}
-                        value={u.id}
+                        value=""
                         className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
                       >
-                        {u.code}: {u.title}
+                        No Syllabus Unit
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      {SYLLABUS_UNITS[task.subject].map((u) => (
+                        <option
+                          key={u.id}
+                          value={u.id}
+                          className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                        >
+                          {u.code}: {u.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>

@@ -37,6 +37,7 @@ const KEYS = {
   calmBackdrop: 'thisweek_calm_backdrop_v1',
   progression: 'thisweek_progression_v320',
   studio: 'thisweek_studio_v320',
+  legacyRevCleanedV501: 'thisweek_legacy_rev_cleaned_v501',
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -54,6 +55,106 @@ function safeWrite<T>(key: string, value: T): void {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore storage quota issues
+  }
+}
+
+const MODERN_RECALL_SUBTITLES = new Set([
+  'Fresh Spark (+0d)',
+  '24h Recall (+1d)',
+  'Fade Guard (+4d)',
+  'Pre-Class Lock (+6d)',
+]);
+
+function isModernRecallTask(task: Partial<StudyTask> | undefined): boolean {
+  if (!task || task.kind !== 'revision-loop') return false;
+  if (typeof task.plannedDays === 'number' && task.plannedDays >= 4) return true;
+  if (typeof task.title === 'string' && task.title.includes('Recall Cadence')) return true;
+  if (typeof task.notes === 'string' && task.notes.includes('4-Pass Recall Cadence')) return true;
+  return false;
+}
+
+export function stripLegacyThreeDayRevisionData(
+  slots: TimetableSlot[],
+  tasks: StudyTask[],
+): {
+  slots: TimetableSlot[];
+  tasks: StudyTask[];
+  removedSlotsCount: number;
+  removedTasksCount: number;
+} {
+  const modernTaskIds = new Set<string>();
+  const legacyRevTaskIds = new Set<string>();
+
+  for (const t of tasks) {
+    if (t.kind === 'revision-loop') {
+      if (isModernRecallTask(t)) {
+        modernTaskIds.add(t.id);
+      } else {
+        legacyRevTaskIds.add(t.id);
+      }
+    }
+  }
+
+  const protectedGroupKeys = new Set<string>();
+  for (const s of slots) {
+    const isModernSlot =
+      s.revisionStage === 'r4' ||
+      (typeof s.subtitle === 'string' && MODERN_RECALL_SUBTITLES.has(s.subtitle)) ||
+      (s.linkedTaskId ? modernTaskIds.has(s.linkedTaskId) : false);
+    if (isModernSlot) {
+      if (s.sourceClassSlotId) protectedGroupKeys.add(`src:${s.sourceClassSlotId}`);
+      if (s.linkedTaskId) protectedGroupKeys.add(`task:${s.linkedTaskId}`);
+    }
+  }
+
+  const keptSlots = slots.filter((s) => {
+    const isRevisionSlot =
+      Boolean(s.revisionStage) ||
+      (typeof s.id === 'string' && s.id.startsWith('slot-rev-')) ||
+      (s.linkedTaskId ? legacyRevTaskIds.has(s.linkedTaskId) : false);
+    if (!isRevisionSlot) return true;
+    const isProtected =
+      (s.sourceClassSlotId && protectedGroupKeys.has(`src:${s.sourceClassSlotId}`)) ||
+      (s.linkedTaskId && protectedGroupKeys.has(`task:${s.linkedTaskId}`)) ||
+      s.revisionStage === 'r4' ||
+      (typeof s.subtitle === 'string' && MODERN_RECALL_SUBTITLES.has(s.subtitle));
+    return Boolean(isProtected);
+  });
+
+  const survivingTaskIds = new Set(
+    keptSlots.map((s) => s.linkedTaskId).filter((id): id is string => Boolean(id)),
+  );
+
+  const keptTasks = tasks.filter((t) => {
+    if (t.kind !== 'revision-loop') return true;
+    if (isModernRecallTask(t)) return true;
+    return survivingTaskIds.has(t.id);
+  });
+
+  return {
+    slots: keptSlots,
+    tasks: keptTasks,
+    removedSlotsCount: slots.length - keptSlots.length,
+    removedTasksCount: tasks.length - keptTasks.length,
+  };
+}
+
+function runLegacyRevisionMigrationOnce(): void {
+  try {
+    if (window.localStorage.getItem(KEYS.legacyRevCleanedV501)) return;
+    window.localStorage.setItem(KEYS.legacyRevCleanedV501, '1');
+    const storedSlots = safeRead<TimetableSlot[]>(KEYS.slots, []);
+    const storedTasks = safeRead<StudyTask[]>(KEYS.tasks, []);
+    if (storedSlots.length === 0 && storedTasks.length === 0) return;
+    const cleaned = stripLegacyThreeDayRevisionData(storedSlots, storedTasks);
+    if (cleaned.removedSlotsCount > 0) {
+      safeWrite(KEYS.slots, cleaned.slots);
+    }
+    if (cleaned.removedTasksCount > 0) {
+      safeWrite(KEYS.tasks, cleaned.tasks);
+    }
+  } catch {
+    // Ignore storage migration errors
   }
 }
 
@@ -110,7 +211,8 @@ export function loadSlots(): TimetableSlot[] {
       safeWrite(KEYS.slots, updated);
       return updated;
     }
-    return stored;
+    runLegacyRevisionMigrationOnce();
+    return safeRead<TimetableSlot[]>(KEYS.slots, []);
   } catch {
     // Fallback below
   }
@@ -352,7 +454,13 @@ export function exportVaultJson(custom?: Partial<ThisWeekBackupData>): string {
   return JSON.stringify(buildVaultSnapshot(custom));
 }
 
-export function parseVaultBundle(rawJson: string): ThisWeekBackupBundle | null {
+export interface ParsedVaultReport {
+  bundle: ThisWeekBackupBundle;
+  removedLegacyRevisionSlots: number;
+  removedLegacyRevisionTasks: number;
+}
+
+export function parseVaultBundleWithReport(rawJson: string): ParsedVaultReport | null {
   try {
     const parsed = JSON.parse(rawJson) as Partial<ThisWeekBackupBundle>;
     if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
@@ -362,8 +470,10 @@ export function parseVaultBundle(rawJson: string): ThisWeekBackupBundle | null {
     if (!Array.isArray(d.slots)) {
       return null;
     }
+    const rawTasks = Array.isArray(d.tasks) ? d.tasks : [];
+    const cleanedRevision = stripLegacyThreeDayRevisionData(d.slots, rawTasks);
     const defProg = createDefaultProgressionState();
-    return {
+    const bundle: ThisWeekBackupBundle = {
       app: 'ThisWeek',
       version: 2,
       exportedAtISO:
@@ -371,13 +481,13 @@ export function parseVaultBundle(rawJson: string): ThisWeekBackupBundle | null {
           ? parsed.exportedAtISO
           : new Date().toISOString(),
       data: {
-        slots: d.slots,
+        slots: cleanedRevision.slots,
         fridayAnchor: CANONICAL_FRIDAY_ANCHOR,
         fridayOverrides:
           d.fridayOverrides && typeof d.fridayOverrides === 'object' ? d.fridayOverrides : {},
         papers: Array.isArray(d.papers) ? d.papers : [],
         dailyLogs: d.dailyLogs && typeof d.dailyLogs === 'object' ? d.dailyLogs : {},
-        tasks: Array.isArray(d.tasks) ? d.tasks : [],
+        tasks: cleanedRevision.tasks,
         missedItems: Array.isArray(d.missedItems) ? d.missedItems : [],
         unitCoveredMap:
           d.unitCoveredMap && typeof d.unitCoveredMap === 'object' ? d.unitCoveredMap : {},
@@ -424,9 +534,18 @@ export function parseVaultBundle(rawJson: string): ThisWeekBackupBundle | null {
             : DEFAULT_STUDIO_CONFIG,
       },
     };
+    return {
+      bundle,
+      removedLegacyRevisionSlots: cleanedRevision.removedSlotsCount,
+      removedLegacyRevisionTasks: cleanedRevision.removedTasksCount,
+    };
   } catch {
     return null;
   }
+}
+
+export function parseVaultBundle(rawJson: string): ThisWeekBackupBundle | null {
+  return parseVaultBundleWithReport(rawJson)?.bundle ?? null;
 }
 
 export function applyVaultBundle(bundle: ThisWeekBackupBundle): void {

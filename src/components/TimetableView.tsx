@@ -108,6 +108,7 @@ const SPOTLIGHT_ACTIVE_STYLE: Record<'all' | SubjectId, string> = {
   biology: 'bg-emerald-600 text-white shadow-sm dark:bg-emerald-500',
   physics: 'bg-amber-500 text-white shadow-sm dark:bg-amber-500',
   chemistry: 'bg-sky-600 text-white shadow-sm dark:bg-cyan-500',
+  other: 'bg-violet-600 text-white shadow-sm dark:bg-violet-500',
 };
 
 const COMMUTE_OPTIONS = [0, 30, 60, 90, 120, 150, 180, 210];
@@ -1134,11 +1135,11 @@ export const TimetableView = memo(function TimetableView({
             })}
           </div>
 
-          {/* Row B: Subject Filter (All | Bio | Phy | Chem) */}
-          <div className="ios-glass-control relative grid grid-cols-4 gap-1 rounded-full p-1">
-            {(['all', 'biology', 'physics', 'chemistry'] as const).map((sub) => {
+          {/* Row B: Subject Filter (All | Bio | Phy | Chem | Other) */}
+          <div className="ios-glass-control relative grid grid-cols-5 gap-1 rounded-full p-1">
+            {(['all', 'biology', 'physics', 'chemistry', 'other'] as const).map((sub) => {
               const active = subjectFilter === sub;
-              const label = sub === 'all' ? 'All Subj' : SUBJECT_META[sub].short;
+              const label = sub === 'all' ? 'All' : SUBJECT_META[sub].short;
               return (
                 <button
                   key={sub}
@@ -1284,7 +1285,7 @@ export const TimetableView = memo(function TimetableView({
                   <ChevronRight className="h-4 w-4" />
                 </button>
 
-                {(['all', 'biology', 'physics', 'chemistry'] as const).map((sub) => (
+                {(['all', 'biology', 'physics', 'chemistry', 'other'] as const).map((sub) => (
                   <button
                     key={`h-${sub}`}
                     type="button"
@@ -2369,8 +2370,8 @@ export const TimetableView = memo(function TimetableView({
           </div>
         ) : (
           <div className="mt-4 space-y-3">
-            <div className="ios-glass-control relative grid grid-cols-3 gap-1 rounded-full p-1">
-              {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+            <div className="ios-glass-control relative grid grid-cols-4 gap-1 rounded-full p-1">
+              {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
                 const meta = SUBJECT_META[subj];
                 const active = selfSubject === subj;
                 return (
@@ -2381,13 +2382,13 @@ export const TimetableView = memo(function TimetableView({
                       haptics.tick();
                       setSelfSubject(subj);
                     }}
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 ${
+                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : meta.text
                     }`}
                   >
-                    {meta.name}
+                    {subj === 'other' ? meta.name : meta.short}
                   </button>
                 );
               })}

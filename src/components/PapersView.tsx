@@ -24,12 +24,14 @@ const CLASS_OPTIONS_BY_SUBJECT: Record<SubjectId, string[]> = {
   biology: ['Biology Paper Class', 'Past Paper', 'School Term Test'],
   physics: ['Physics Paper Class', 'Physics Revision', 'Past Paper', 'School Term Test'],
   chemistry: ['Chemistry Paper Class', 'Past Paper', 'School Term Test'],
+  other: ['General Practice Paper', 'Past Paper', 'School Term Test', 'Custom Assessment'],
 };
 
 const SUBJECT_ACTIVE_BTN: Record<SubjectId, string> = {
   biology: 'bg-emerald-600/92 text-white shadow-lg shadow-emerald-600/25 dark:bg-emerald-500/92',
   physics: 'bg-orange-600/92 text-white shadow-lg shadow-orange-600/25 dark:bg-orange-500/92',
   chemistry: 'bg-sky-600/92 text-white shadow-lg shadow-sky-600/25 dark:bg-cyan-500/92',
+  other: 'bg-violet-600/92 text-white shadow-lg shadow-violet-600/25 dark:bg-violet-500/92',
 };
 
 type SeriesMode = 'combined' | 'part1' | 'part2';
@@ -144,9 +146,9 @@ export const PapersView = memo(function PapersView({
     };
   }, [filteredPapers]);
 
-  // 3-Subject Scoreboard Overview
+  // Subject Scoreboard Overview
   const subjectScoreboard = useMemo(() => {
-    return (['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+    return (['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
       const list = papers.filter((p) => p.subject === subj);
       const avg = list.length
         ? Math.round(list.reduce((acc, p) => acc + p.combinedPercent, 0) / list.length)
@@ -375,8 +377,8 @@ export const PapersView = memo(function PapersView({
         </button>
       </div>
 
-      {/* 3-Subject Scoreboard Strip */}
-      <div className="mt-4 grid grid-cols-3 gap-2.5">
+      {/* Subject Scoreboard Strip */}
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {subjectScoreboard.map((row) => {
           const item = SUBJECT_META[row.subj];
           const active = subjectFilter === row.subj;
@@ -940,8 +942,8 @@ export const PapersView = memo(function PapersView({
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
               Subject &amp; Class
             </label>
-            <div className="ios-glass-control relative mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
-              {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+            <div className="ios-glass-control relative mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+              {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
                 const item = SUBJECT_META[subj];
                 const active = formSubject === subj;
                 return (
@@ -949,11 +951,11 @@ export const PapersView = memo(function PapersView({
                     key={subj}
                     type="button"
                     onClick={() => handleSubjectInFormChange(subj)}
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 ${
+                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active ? SUBJECT_ACTIVE_BTN[subj] : item.text
                     }`}
                   >
-                    {item.name}
+                    {subj === 'other' ? item.name : item.short}
                   </button>
                 );
               })}

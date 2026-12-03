@@ -1,5 +1,6 @@
 import {
   ClassPreset,
+  CoreSubjectId,
   DayOfWeek,
   SubjectId,
   SyllabusUnit,
@@ -7,6 +8,9 @@ import {
   TimetableSlot,
 } from '../types';
 import { addDaysISO, getTodayISO } from '../utils/dateUtils';
+
+export const CORE_SUBJECTS: CoreSubjectId[] = ['biology', 'physics', 'chemistry'];
+export const ALL_SUBJECTS: SubjectId[] = ['biology', 'physics', 'chemistry', 'other'];
 
 export const SUBJECT_META: Record<
   SubjectId,
@@ -55,6 +59,17 @@ export const SUBJECT_META: Record<
     strokeDarkHex: '#22D3EE',
     accentHex: '#0EA5E9',
   },
+  other: {
+    name: 'Other',
+    short: 'Other',
+    text: 'text-violet-700 dark:text-violet-300',
+    bgSoft: 'bg-violet-500/12 dark:bg-violet-400/14',
+    borderSoft: 'border-violet-500/35 dark:border-violet-400/35',
+    bar: 'bg-gradient-to-r from-violet-600 to-purple-500 dark:from-violet-400 dark:to-purple-300',
+    strokeHex: '#7C3AED',
+    strokeDarkHex: '#A78BFA',
+    accentHex: '#8B5CF6',
+  },
 };
 
 export const IMPORTANCE_META: Record<
@@ -96,12 +111,14 @@ export const SUBJECT_GLASS_CARD: Record<SubjectId, string> = {
   biology: 'ios-glass-subj-bio text-[#07142B] dark:text-white',
   physics: 'ios-glass-subj-phy text-[#07142B] dark:text-white',
   chemistry: 'ios-glass-subj-chem text-[#07142B] dark:text-white',
+  other: 'ios-glass-subj-other text-[#07142B] dark:text-white',
 };
 
 export const GLASS_SUBJECT_BLOCK: Record<SubjectId, string> = {
   biology: 'ios-glass-slot-bio text-[#05281F] dark:text-emerald-50',
   physics: 'ios-glass-slot-phy text-[#3A1405] dark:text-amber-50',
   chemistry: 'ios-glass-slot-chem text-[#062447] dark:text-cyan-50',
+  other: 'ios-glass-slot-other text-[#23104A] dark:text-violet-50',
 };
 
 export const SCHOOL_VISUAL_META = {
@@ -150,13 +167,17 @@ export function getSlotCheckStyle(
       ? 'bg-emerald-600 border-emerald-600 text-white'
       : slot.subject === 'physics'
         ? 'bg-amber-500 border-amber-500 text-white'
-        : 'bg-sky-600 border-sky-600 text-white';
+        : slot.subject === 'chemistry'
+          ? 'bg-sky-600 border-sky-600 text-white'
+          : 'bg-violet-600 border-violet-600 text-white';
   }
   return slot.subject === 'biology'
     ? 'border-emerald-600/70 bg-white/80 dark:border-emerald-400/75 dark:bg-emerald-950/50'
     : slot.subject === 'physics'
       ? 'border-amber-500/70 bg-white/80 dark:border-amber-400/75 dark:bg-amber-950/50'
-      : 'border-sky-600/70 bg-white/80 dark:border-cyan-400/75 dark:bg-cyan-950/50';
+      : slot.subject === 'chemistry'
+        ? 'border-sky-600/70 bg-white/80 dark:border-cyan-400/75 dark:bg-cyan-950/50'
+        : 'border-violet-600/70 bg-white/80 dark:border-violet-400/75 dark:bg-violet-950/50';
 }
 
 export const SUGGEST_SESSION_CHIPS = [30, 45, 60, 90, 120, 180];
@@ -203,6 +224,7 @@ export const SYLLABUS_UNITS: Record<SubjectId, SyllabusUnit[]> = {
     { id: 'chem-u13', subject: 'chemistry', number: 13, code: 'Unit 13', title: 'Electrochemistry' },
     { id: 'chem-u14', subject: 'chemistry', number: 14, code: 'Unit 14', title: 'Industrial Chemistry and Environmental Pollution' },
   ],
+  other: [],
 };
 
 export const ALL_SYLLABUS_UNITS: SyllabusUnit[] = [

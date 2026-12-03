@@ -45,6 +45,8 @@ export interface SmartSlotPickerPayload {
   initialMode?: 'auto' | 'manual';
   seriesDayIndex?: number;
   batchDayIndices?: number[];
+  allowSessionCount?: boolean;
+  defaultSessionCount?: number;
 }
 
 interface SmartSlotPickerSheetProps {
@@ -75,6 +77,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   const [weekOffset, setWeekOffset] = useState<number>(0);
   const [pickedIdx, setPickedIdx] = useState<number>(0);
   const [scanSpin, setScanSpin] = useState<number>(0);
+  const [sessionCount, setSessionCount] = useState<number>(1);
 
   // Manual controls
   const [manualDateISO, setManualDateISO] = useState<string>(todayISO);
@@ -87,12 +90,17 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     if (!open || !target) return;
     const clampedDur = Math.max(15, target.durationMins || 60);
     const startMode = target.initialMode ?? 'auto';
+    const initCount = Math.max(
+      1,
+      Math.min(14, target.batchDayIndices?.length ?? target.defaultSessionCount ?? 1),
+    );
     setDurMins(clampedDur);
     setMode(startMode);
     setTimePref('any');
     setWeekOffset(0);
     setPickedIdx(0);
     setScanSpin(0);
+    setSessionCount(initCount);
     const defaultDate = startMode === 'manual' ? todayISO : addDaysISO(todayISO, 1);
     setManualDateISO(defaultDate);
     setManualStart('18:00');
@@ -137,12 +145,31 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     scanSpin,
   ]);
 
-  const isBatchAutoMode = Boolean(
-    target?.batchDayIndices && target.batchDayIndices.length > 1 && onConfirmBatchSlots,
+  const canAdjustSessions = Boolean(
+    onConfirmBatchSlots &&
+      (target?.allowSessionCount ||
+        (target?.batchDayIndices && target.batchDayIndices.length > 0)),
   );
 
+  const isBatchAutoMode = Boolean(sessionCount > 1 && onConfirmBatchSlots);
+
+  const effectiveBatchDayIndices = useMemo(() => {
+    if (sessionCount <= 1) return undefined;
+    const seed = target?.batchDayIndices ? [...target.batchDayIndices] : [];
+    if (seed.length >= sessionCount) return seed.slice(0, sessionCount);
+    const used = new Set(seed);
+    let nextIdx = seed.length > 0 ? Math.max(...seed) + 1 : 1;
+    while (seed.length < sessionCount) {
+      while (used.has(nextIdx)) nextIdx += 1;
+      used.add(nextIdx);
+      seed.push(nextIdx);
+      nextIdx += 1;
+    }
+    return seed;
+  }, [sessionCount, target?.batchDayIndices]);
+
   const batchSuggestions = useMemo(() => {
-    if (!open || !target || !isBatchAutoMode || !target.batchDayIndices) return [];
+    if (!open || !target || !isBatchAutoMode || !effectiveBatchDayIndices) return [];
     const targetDays = getWeekDaysForOffset(weekOffset, new Date());
     const fridayMode = resolveFridayModeForWeek(
       targetDays[0]?.dateISO ?? todayISO,
@@ -152,14 +179,15 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     return suggestMultiDaySeriesSlots({
       slots,
       subject: target.subject,
-      dayCount: target.batchDayIndices.length,
-      dayIndices: target.batchDayIndices,
+      dayCount: effectiveBatchDayIndices.length,
+      dayIndices: effectiveBatchDayIndices,
       durationMins: durMins,
       timePreference: timePref,
       autoBlockDefault: target.autoBlockDefault ?? true,
       fridayWeekMode: fridayMode,
       fridayAnchor,
       fridayOverrides,
+      scanWeekOffset: weekOffset,
       deadlineISO: target.deadlineISO,
       importance: target.importance,
     });
@@ -167,6 +195,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     open,
     target,
     isBatchAutoMode,
+    effectiveBatchDayIndices,
     weekOffset,
     todayISO,
     fridayAnchor,
@@ -205,7 +234,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   if (!target) return null;
   const subj = SUBJECT_META[target.subject];
   const selectedSug = suggestions[pickedIdx] ?? suggestions[0] ?? null;
-  const effectiveSeriesDayIndex = target.seriesDayIndex ?? target.batchDayIndices?.[0];
+  const effectiveSeriesDayIndex = target.seriesDayIndex ?? effectiveBatchDayIndices?.[0];
 
   const manualDur = getDurationMinutes(manualStart, manualEnd);
   const manualValid = manualDur > 0 && Boolean(manualDateISO);
@@ -358,15 +387,80 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             </div>
           </div>
 
+          {/* Days / Slots / Sessions Selector */}
+          {canAdjustSessions && (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Days / Slots / Sessions
+                </p>
+                <span className="tabular-nums text-[11px] font-bold text-blue-700 dark:text-cyan-300">
+                  {sessionCount} {sessionCount === 1 ? 'session (single slot)' : 'sessions'}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <div className="ios-glass-control grid flex-1 grid-cols-5 gap-1 rounded-full p-1">
+                  {[1, 2, 3, 4, 5].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setSessionCount(cnt);
+                        setPickedIdx(0);
+                      }}
+                      className={`tabular-nums min-h-[30px] rounded-full text-[11px] font-semibold transition-colors ${
+                        sessionCount === cnt
+                          ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                          : 'text-[#0B234A]/80 dark:text-sky-100/85'
+                      }`}
+                    >
+                      {cnt}
+                    </button>
+                  ))}
+                </div>
+                <div className="ios-glass-control flex items-center gap-0.5 rounded-full p-1">
+                  <button
+                    type="button"
+                    disabled={sessionCount <= 1}
+                    onClick={() => {
+                      haptics.tick();
+                      setSessionCount((c) => Math.max(1, c - 1));
+                    }}
+                    aria-label="Decrease sessions"
+                    className="inline-flex h-[30px] w-7 items-center justify-center rounded-full text-xs font-bold disabled:opacity-35"
+                  >
+                    -
+                  </button>
+                  <span className="tabular-nums min-w-[20px] text-center text-[11px] font-bold">
+                    {sessionCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={sessionCount >= 14}
+                    onClick={() => {
+                      haptics.tick();
+                      setSessionCount((c) => Math.min(14, c + 1));
+                    }}
+                    aria-label="Increase sessions"
+                    className="inline-flex h-[30px] w-7 items-center justify-center rounded-full text-xs font-bold disabled:opacity-35"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Suggested Windows List (Single Day OR Multi-Day Series Batch) */}
           {isBatchAutoMode ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                  Matched {target.batchDayIndices?.length}-Day Schedule
+                  Matched {sessionCount}-Session Schedule
                 </p>
                 <span className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
-                  {batchSuggestions.length} days matched
+                  {batchSuggestions.length} matched
                 </span>
               </div>
 
@@ -411,7 +505,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Schedule All {batchSuggestions.length} Series Days</span>
+                <span>Schedule All {batchSuggestions.length} Sessions</span>
               </button>
             </div>
           ) : (

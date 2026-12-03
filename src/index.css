@@ -429,6 +429,30 @@
     inset 0 1.5px 0 rgba(165, 243, 252, 0.30);
 }
 
+.ios-glass-subj-other {
+  background: linear-gradient(
+    142deg,
+    rgba(243, 232, 255, var(--glass-subj-alpha)) 0%,
+    rgba(221, 214, 254, var(--glass-subj-alpha-low)) 100%
+  );
+  border: 1.5px solid rgba(124, 58, 237, 0.68);
+  box-shadow:
+    0 4px 12px rgba(139, 92, 246, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.dark .ios-glass-subj-other {
+  background: linear-gradient(
+    142deg,
+    rgba(91, 33, 182, var(--glass-subj-alpha)) 0%,
+    rgba(59, 25, 128, var(--glass-subj-alpha-low)) 100%
+  );
+  border: 1.5px solid rgba(167, 139, 250, 0.56);
+  box-shadow:
+    0 6px 14px rgba(2, 6, 23, 0.40),
+    inset 0 1px 0 rgba(221, 214, 254, 0.24);
+}
+
 /* School (Blue + Gold royal mixture, independent of Bio/Phy/Chem palettes) */
 .ios-glass-school {
   background: linear-gradient(
@@ -615,6 +639,51 @@
     inset 0 2px 0 rgba(165, 243, 252, 0.48),
     inset 1px 0 0 rgba(103, 232, 249, 0.26),
     inset 0 -2px 4px rgba(8, 47, 73, 0.58);
+}
+
+.ios-glass-slot-other {
+  background-image:
+    linear-gradient(
+      128deg,
+      rgba(255, 255, 255, 0.56) 0%,
+      rgba(255, 255, 255, 0.16) 24%,
+      rgba(255, 255, 255, 0) 54%
+    ),
+    linear-gradient(
+      142deg,
+      #F3E8FF 0%,
+      #DDD6FE 52%,
+      #C4B5FD 100%
+    );
+  border: 1.5px solid rgba(124, 58, 237, 0.76);
+  box-shadow:
+    0 8px 18px rgba(139, 92, 246, 0.20),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2px 4px rgba(109, 40, 217, 0.16);
+}
+
+.dark .ios-glass-slot-other {
+  background-image:
+    linear-gradient(
+      128deg,
+      rgba(221, 214, 254, 0.22) 0%,
+      rgba(196, 181, 253, 0.07) 26%,
+      rgba(139, 92, 246, 0) 56%
+    ),
+    linear-gradient(
+      142deg,
+      #5B21B6 0%,
+      #4C1D95 54%,
+      #3B1778 100%
+    );
+  border: 1.5px solid rgba(167, 139, 250, 0.72);
+  box-shadow:
+    0 10px 22px rgba(2, 6, 23, 0.52),
+    0 0 14px rgba(139, 92, 246, 0.20),
+    inset 0 1.5px 0 rgba(221, 214, 254, 0.40),
+    inset 1px 0 0 rgba(196, 181, 253, 0.22),
+    inset 0 -2px 4px rgba(46, 16, 101, 0.55);
 }
 
 .ios-glass-slot-school {
@@ -1392,6 +1461,34 @@
   background: linear-gradient(142deg, rgba(2, 132, 199, var(--glass-subj-alpha)), rgba(7, 89, 133, var(--glass-subj-alpha-low)));
   border: 2px solid #67E8F9;
   box-shadow: 0 8px 24px rgba(34, 211, 238, 0.46);
+}
+.palette-neon-frost .ios-glass-subj-other {
+  background: linear-gradient(142deg, rgba(243, 232, 255, var(--glass-subj-alpha)) 0%, rgba(221, 214, 254, var(--glass-subj-alpha-low)) 100%);
+  border: 2px solid #8B5CF6;
+  box-shadow: 0 0 22px rgba(139, 92, 246, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.dark.palette-neon-frost .ios-glass-subj-other {
+  background: linear-gradient(142deg, rgba(64, 24, 118, var(--glass-subj-alpha)) 0%, rgba(44, 16, 86, var(--glass-subj-alpha-low)) 100%);
+  border: 2px solid #A78BFA;
+  box-shadow: 0 0 24px rgba(167, 139, 250, 0.46), inset 0 0 14px rgba(196, 181, 253, 0.24);
+}
+.palette-pastel-prism .ios-glass-subj-other {
+  background: linear-gradient(135deg, rgba(233, 213, 255, var(--glass-subj-alpha)), rgba(221, 214, 254, var(--glass-subj-alpha-low)));
+  border: 1.5px solid rgba(167, 139, 250, 0.85);
+}
+.dark.palette-pastel-prism .ios-glass-subj-other {
+  background: linear-gradient(135deg, rgba(109, 40, 217, var(--glass-subj-alpha)), rgba(91, 33, 182, var(--glass-subj-alpha-low)));
+  border: 1.5px solid rgba(196, 181, 253, 0.74);
+}
+.palette-vivid-lab .ios-glass-subj-other {
+  background: linear-gradient(142deg, rgba(167, 139, 250, var(--glass-subj-alpha)), rgba(139, 92, 246, var(--glass-subj-alpha-low)));
+  border: 2px solid #7C3AED;
+  box-shadow: 0 8px 20px rgba(139, 92, 246, 0.32);
+}
+.dark.palette-vivid-lab .ios-glass-subj-other {
+  background: linear-gradient(142deg, rgba(124, 58, 237, var(--glass-subj-alpha)), rgba(91, 33, 182, var(--glass-subj-alpha-low)));
+  border: 2px solid #DDD6FE;
+  box-shadow: 0 8px 24px rgba(139, 92, 246, 0.44);
 }
 
 /* Diamond+: Iridescent Tri-Science Prism Card Rims */

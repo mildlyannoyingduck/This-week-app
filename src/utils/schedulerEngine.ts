@@ -653,6 +653,7 @@ export function suggestMultiDaySeriesSlots(options: {
   fridayWeekMode?: FridayWeekMode;
   fridayAnchor?: FridayAnchor;
   fridayOverrides?: FridayWeekOverrides;
+  scanWeekOffset?: number;
   deadlineISO?: string;
   importance?: TaskImportance;
   now?: Date;
@@ -665,6 +666,7 @@ export function suggestMultiDaySeriesSlots(options: {
     fridayWeekMode = 'bio-week',
     fridayAnchor,
     fridayOverrides,
+    scanWeekOffset = 0,
     deadlineISO,
     importance = 'medium',
     now = new Date(),
@@ -682,8 +684,9 @@ export function suggestMultiDaySeriesSlots(options: {
   const todayISO = getTodayISO(now);
   const currentMin = now.getHours() * 60 + now.getMinutes() + 10;
   const daysUntilDeadline = deadlineISO ? diffDaysISO(todayISO, deadlineISO) : null;
+  const startOffset = Math.max(0, scanWeekOffset * 7);
 
-  // Scan up to 14 consecutive calendar days starting today
+  // Scan up to 14 consecutive calendar days from startOffset
   const extraBusyByDate: Record<string, BusyInterval[]> = {};
   const usedDates = new Set<string>();
   const picked: SlotSuggestion[] = [];
@@ -692,7 +695,7 @@ export function suggestMultiDaySeriesSlots(options: {
     const seriesDayIdx = targetDayIndices[i];
     const allCands: Array<SlotSuggestion & { _score: number }> = [];
 
-    for (let offset = 0; offset < 14; offset++) {
+    for (let offset = startOffset; offset < startOffset + 14; offset++) {
       const dateISO = addDaysISO(todayISO, offset);
       const day = getDayOfWeek(parseISODateLocal(dateISO));
 
@@ -706,7 +709,7 @@ export function suggestMultiDaySeriesSlots(options: {
         day,
         durationMins,
         pref: timePreference,
-        minStartAfterMin: offset === 0 ? currentMin : 0,
+        minStartAfterMin: dateISO === todayISO ? currentMin : 0,
         extraBusy: extraBusyByDate[dateISO] ?? [],
         importance,
         offsetFromToday: offset,

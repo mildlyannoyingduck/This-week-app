@@ -129,6 +129,7 @@ export function buildAutoPlanForDay(options: {
     biology: 0,
     chemistry: 0,
     physics: 0,
+    other: 0,
   };
 
   for (const s of activeDaySlots) {
@@ -189,6 +190,7 @@ export function buildAutoPlanForDay(options: {
     biology: 20,
     chemistry: 20,
     physics: 20,
+    other: 24,
   };
   weekFocus.selfStudyRankings.forEach((stat, idx) => {
     subjectRankBonus[stat.subject] = idx * 8 + plannedSubjectCountsToday[stat.subject] * 14;

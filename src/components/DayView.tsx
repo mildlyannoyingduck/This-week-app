@@ -161,6 +161,10 @@ const SUBJECT_CHECK_STYLE: Record<SubjectId, { checked: string; unchecked: strin
     checked: 'border-sky-500 bg-sky-500 text-white shadow-[0_0_12px_rgba(14,165,233,0.44)]',
     unchecked: 'border-sky-600/55 bg-sky-500/10 dark:border-cyan-400/55',
   },
+  other: {
+    checked: 'border-violet-500 bg-violet-500 text-white shadow-[0_0_12px_rgba(139,92,246,0.44)]',
+    unchecked: 'border-violet-600/55 bg-violet-500/10 dark:border-violet-400/55',
+  },
 };
 
 type QuickAddKind = 'task' | 'slot' | 'missed';
@@ -240,6 +244,7 @@ function computeDayTelemetry(
     biology: { planned: 0, done: 0 },
     physics: { planned: 0, done: 0 },
     chemistry: { planned: 0, done: 0 },
+    other: { planned: 0, done: 0 },
   };
 
   const completedPaperSubjects = new Set<SubjectId>();
@@ -299,7 +304,7 @@ function computeDayTelemetry(
 
   let topSubject: SubjectId = 'biology';
   let topScore = -1;
-  for (const subj of ['biology', 'physics', 'chemistry'] as SubjectId[]) {
+  for (const subj of ['biology', 'physics', 'chemistry', 'other'] as SubjectId[]) {
     const score = perSubject[subj].done > 0 ? perSubject[subj].done : perSubject[subj].planned;
     if (score > topScore) {
       topScore = score;
@@ -550,6 +555,7 @@ export const DayView = memo(function DayView({
       biology: { planned: 0, done: 0 },
       physics: { planned: 0, done: 0 },
       chemistry: { planned: 0, done: 0 },
+      other: { planned: 0, done: 0 },
     };
 
     for (const wd of currentWeekDays) {
@@ -600,13 +606,13 @@ export const DayView = memo(function DayView({
     let topScore = -1;
     let weakestSubject: SubjectId = 'chemistry';
     let weakestMins = Number.MAX_SAFE_INTEGER;
-    for (const subj of ['biology', 'physics', 'chemistry'] as SubjectId[]) {
+    for (const subj of ['biology', 'physics', 'chemistry', 'other'] as SubjectId[]) {
       const score = perSubject[subj].done > 0 ? perSubject[subj].done : perSubject[subj].planned;
-      if (score > topScore) {
+      if (score > topScore && (subj !== 'other' || topScore <= 0)) {
         topScore = score;
         topSubject = subj;
       }
-      if (perSubject[subj].planned < weakestMins) {
+      if (subj !== 'other' && perSubject[subj].planned < weakestMins) {
         weakestMins = perSubject[subj].planned;
         weakestSubject = subj;
       }
@@ -1677,7 +1683,14 @@ export const DayView = memo(function DayView({
             </div>
 
             <div className="space-y-1.5">
-              {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+              {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[])
+                .filter(
+                  (subj) =>
+                    subj !== 'other' ||
+                    activeTelemetry.perSubject.other.planned > 0 ||
+                    activeTelemetry.perSubject.other.done > 0,
+                )
+                .map((subj) => {
                 const meta = SUBJECT_META[subj];
                 const stat = activeTelemetry.perSubject[subj];
                 const pct =
@@ -1688,7 +1701,7 @@ export const DayView = memo(function DayView({
                       : 0;
                 return (
                   <div key={subj} className="flex items-center gap-2 text-[11px]">
-                    <span className={`w-9 shrink-0 font-bold ${meta.text}`}>{meta.short}</span>
+                    <span className={`w-10 shrink-0 font-bold ${meta.text}`}>{meta.short}</span>
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                       <div
                         style={{ width: `${pct}%` }}
@@ -2906,8 +2919,8 @@ export const DayView = memo(function DayView({
         </div>
 
         {!(quickKind === 'slot' && qaSlotCat === 'class' && qaIsSchool) && (
-          <div className="ios-glass-control mt-3 grid grid-cols-3 gap-1 rounded-full p-1">
-            {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+          <div className="ios-glass-control mt-3 grid grid-cols-4 gap-1 rounded-full p-1">
+            {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
               const meta = SUBJECT_META[subj];
               return (
                 <button
@@ -2917,11 +2930,11 @@ export const DayView = memo(function DayView({
                     haptics.tick();
                     setQaSubject(subj);
                   }}
-                  className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors ${
+                  className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                     qaSubject === subj ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500' : meta.text
                   }`}
                 >
-                  {meta.name}
+                  {subj === 'other' ? meta.name : meta.short}
                 </button>
               );
             })}

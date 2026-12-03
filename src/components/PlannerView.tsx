@@ -22,6 +22,7 @@ import {
   findSyllabusUnit,
 } from '../data/previewData';
 import {
+  CoreSubjectId,
   DayCompletionLog,
   FridayAnchor,
   FridayWeekMode,
@@ -93,6 +94,7 @@ const SUBJECT_ACTIVE_RING: Record<SubjectId, string> = {
   biology: 'ring-2 ring-emerald-400/80 dark:ring-emerald-300/75',
   physics: 'ring-2 ring-orange-400/80 dark:ring-orange-300/75',
   chemistry: 'ring-2 ring-blue-500/80 dark:ring-cyan-300/75',
+  other: 'ring-2 ring-violet-400/80 dark:ring-violet-300/75',
 };
 
 const SUBJECT_COMPLETE_RING: Record<SubjectId, { checked: string; unchecked: string }> = {
@@ -107,6 +109,10 @@ const SUBJECT_COMPLETE_RING: Record<SubjectId, { checked: string; unchecked: str
   chemistry: {
     checked: 'border-sky-500 bg-sky-500 text-white shadow-[0_0_12px_rgba(14,165,233,0.45)]',
     unchecked: 'border-sky-600/55 bg-sky-500/10 text-transparent dark:border-cyan-400/55',
+  },
+  other: {
+    checked: 'border-violet-500 bg-violet-500 text-white shadow-[0_0_12px_rgba(139,92,246,0.45)]',
+    unchecked: 'border-violet-600/55 bg-violet-500/10 text-transparent dark:border-violet-400/55',
   },
 };
 
@@ -282,7 +288,7 @@ export const PlannerView = memo(function PlannerView({
   }, [todayISO]);
 
   const [plannerMode, setPlannerMode] = useState<PlannerMode>('queue');
-  const [unitsSubject, setUnitsSubject] = useState<SubjectId>('biology');
+  const [unitsSubject, setUnitsSubject] = useState<CoreSubjectId>('biology');
 
   const [filterTab, setFilterTab] = useState<TaskFilterTab>('active');
   const [subjectFilter, setSubjectFilter] = useState<'all' | SubjectId>('all');
@@ -293,6 +299,7 @@ export const PlannerView = memo(function PlannerView({
   const [newSubject, setNewSubject] = useState<SubjectId>('physics');
   const [newUnitId, setNewUnitId] = useState<string>('');
   const [newPlannedDays, setNewPlannedDays] = useState<number>(3);
+  const newDaysTouchedRef = useRef(false);
   const [newSourceClassSlotId, setNewSourceClassSlotId] = useState<string>('');
   const [newSourceClassTitle, setNewSourceClassTitle] = useState<string>('');
   const [newImportance, setNewImportance] = useState<TaskImportance>('medium');
@@ -431,7 +438,7 @@ export const PlannerView = memo(function PlannerView({
   }, [slots]);
 
   const subjectMomentum = useMemo(() => {
-    const items = (['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+    const items = (['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
       const subTasks = sortedTasks.filter((t) => t.subject === subj);
       const activeCount = subTasks.filter((t) => t.status === 'active').length;
       const investedMins = subTasks.reduce(
@@ -480,6 +487,8 @@ export const PlannerView = memo(function PlannerView({
     initialMode: 'auto' | 'manual' = 'auto',
     seriesDayIndex?: number,
     batchDayIndices?: number[],
+    allowSessionCount = false,
+    defaultSessionCount = 1,
   ) => {
     haptics.tap();
     const dayPrefix = seriesDayIndex ? `Day ${seriesDayIndex} · ` : '';
@@ -506,10 +515,21 @@ export const PlannerView = memo(function PlannerView({
         initialMode,
         seriesDayIndex,
         batchDayIndices,
+        allowSessionCount,
+        defaultSessionCount,
       },
       (sug) => onApproveSuggestedSlot(task, sug),
       onApproveSuggestedSlotsBatch
-        ? (sugs) => onApproveSuggestedSlotsBatch(task, sugs)
+        ? (sugs) => {
+            const maxDayIdx = sugs.reduce(
+              (acc, s, idx) => Math.max(acc, s.seriesDayIndex ?? idx + 1),
+              task.plannedDays ?? 1,
+            );
+            if (maxDayIdx > (task.plannedDays ?? 1)) {
+              onUpdateTask({ ...task, plannedDays: maxDayIdx });
+            }
+            onApproveSuggestedSlotsBatch(task, sugs);
+          }
         : undefined,
     );
   };
@@ -532,11 +552,12 @@ export const PlannerView = memo(function PlannerView({
     haptics.tap();
     const subj = presetSubject ?? (subjectFilter === 'all' ? 'physics' : subjectFilter);
     const unitObj = findSyllabusUnit(presetUnitId);
+    newDaysTouchedRef.current = false;
     setNewKind(presetKind);
     setNewTitle(unitObj ? `${unitObj.code}: ${unitObj.title}` : '');
     setNewSubject(subj);
     setNewUnitId(presetUnitId ?? '');
-    setNewPlannedDays(presetKind === 'homework' ? 2 : 3);
+    setNewPlannedDays(presetKind === 'homework' ? 1 : 3);
     setNewSourceClassSlotId('');
     setNewSourceClassTitle('');
     setNewImportance(presetKind === 'homework' ? 'high' : 'medium');
@@ -618,8 +639,10 @@ export const PlannerView = memo(function PlannerView({
         created,
         created.defaultSessionMins,
         'auto',
-        clampedDays === 1 ? 1 : undefined,
-        clampedDays > 1 ? dayIndices : undefined,
+        undefined,
+        dayIndices,
+        true,
+        clampedDays,
       );
     }
   };
@@ -665,7 +688,10 @@ export const PlannerView = memo(function PlannerView({
 
   const activeUnitsList = SYLLABUS_UNITS[unitsSubject];
   const coveredUnitsCount = activeUnitsList.filter((u) => unitCoveredMap[u.id]).length;
-  const unitsPct = Math.round((coveredUnitsCount / activeUnitsList.length) * 100);
+  const unitsPct =
+    activeUnitsList.length > 0
+      ? Math.round((coveredUnitsCount / activeUnitsList.length) * 100)
+      : 0;
 
   return (
     <div
@@ -788,8 +814,8 @@ export const PlannerView = memo(function PlannerView({
           </div>
         </div>
 
-        {/* Right: 3 Interactive Subject Momentum Bento Cards */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-7">
+        {/* Right: 4 Interactive Subject Momentum Bento Cards */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-7">
           {subjectMomentum.map((item) => {
             const meta = SUBJECT_META[item.subj];
             const isSelected =
@@ -803,7 +829,12 @@ export const PlannerView = memo(function PlannerView({
                 onClick={() => {
                   haptics.tick();
                   if (plannerMode === 'units') {
-                    setUnitsSubject(item.subj);
+                    if (item.subj === 'other') {
+                      setPlannerMode('queue');
+                      setSubjectFilter('other');
+                    } else {
+                      setUnitsSubject(item.subj);
+                    }
                   } else {
                     setSubjectFilter(isSelected ? 'all' : item.subj);
                   }
@@ -818,10 +849,10 @@ export const PlannerView = memo(function PlannerView({
                       : ''
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-xs font-bold ${meta.text}`}>{meta.name}</span>
-                  <span className="tabular-nums text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    {item.coveredUnits}/{item.totalUnits} units
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className={`truncate text-xs font-bold ${meta.text}`}>{meta.short}</span>
+                  <span className="tabular-nums shrink-0 text-[10.5px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                    {item.totalUnits > 0 ? `${item.coveredUnits}/${item.totalUnits} u` : `${item.activeCount} active`}
                   </span>
                 </div>
 
@@ -904,7 +935,7 @@ export const PlannerView = memo(function PlannerView({
 
           <div className="ios-glass flex flex-wrap items-center justify-between gap-3 rounded-[28px] p-4 sm:px-5">
             <div className="flex items-center gap-2">
-              {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((sub) => {
+              {(['biology', 'physics', 'chemistry'] as CoreSubjectId[]).map((sub) => {
                 const active = unitsSubject === sub;
                 const count = SYLLABUS_UNITS[sub].length;
                 return (
@@ -1089,8 +1120,8 @@ export const PlannerView = memo(function PlannerView({
               })}
             </div>
 
-            <div className="ios-glass relative flex items-center gap-1 rounded-full p-1">
-              {(['all', 'biology', 'physics', 'chemistry'] as const).map((sub) => {
+            <div className="ios-glass relative flex flex-wrap items-center gap-1 rounded-full p-1">
+              {(['all', 'biology', 'physics', 'chemistry', 'other'] as const).map((sub) => {
                 const active = subjectFilter === sub;
                 const label = sub === 'all' ? 'All' : SUBJECT_META[sub].short;
                 return (
@@ -1101,7 +1132,7 @@ export const PlannerView = memo(function PlannerView({
                       haptics.tick();
                       setSubjectFilter(sub);
                     }}
-                    className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 ${
+                    className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
@@ -1504,7 +1535,29 @@ export const PlannerView = memo(function PlannerView({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => openSuggesterForTask(task, undefined, 'auto')}
+                                onClick={() => {
+                                  const planned = Math.max(1, task.plannedDays ?? 1);
+                                  const scheduledSet = new Set(
+                                    st.timeline.map((e, i) => e.slot.seriesDayIndex ?? i + 1),
+                                  );
+                                  const openIndices = Array.from(
+                                    { length: planned },
+                                    (_, i) => i + 1,
+                                  ).filter((d) => !scheduledSet.has(d));
+                                  const defaultIndices =
+                                    openIndices.length > 0
+                                      ? openIndices
+                                      : [scheduledSet.size + 1];
+                                  openSuggesterForTask(
+                                    task,
+                                    undefined,
+                                    'auto',
+                                    undefined,
+                                    defaultIndices,
+                                    true,
+                                    defaultIndices.length,
+                                  );
+                                }}
                                 title="Auto-suggest best free gaps"
                                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600/95 px-3.5 text-xs font-semibold text-white shadow-sm transition-transform duration-100 active:scale-95 dark:bg-blue-500 whitespace-nowrap"
                               >
@@ -1568,10 +1621,10 @@ export const PlannerView = memo(function PlannerView({
 
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Subject
+              Subject / Category
             </label>
-            <div className="ios-glass-control relative mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
-              {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+            <div className="ios-glass-control relative mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+              {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
                 const meta = SUBJECT_META[subj];
                 const active = newSubject === subj;
                 return (
@@ -1583,13 +1636,13 @@ export const PlannerView = memo(function PlannerView({
                       setNewSubject(subj);
                       setNewUnitId('');
                     }}
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 ${
+                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : meta.text
                     }`}
                   >
-                    {meta.name}
+                    {meta.short}
                   </button>
                 );
               })}
@@ -1616,6 +1669,10 @@ export const PlannerView = memo(function PlannerView({
                     onClick={() => {
                       haptics.tick();
                       setNewKind(opt.id);
+                      if (!newDaysTouchedRef.current) {
+                        setNewPlannedDays(opt.id === 'homework' ? 1 : 3);
+                      }
+                      if (opt.id === 'homework') setNewSessionMins(60);
                     }}
                     className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                       active
@@ -1671,7 +1728,7 @@ export const PlannerView = memo(function PlannerView({
                 ))}
               </select>
             </div>
-          ) : (
+          ) : SYLLABUS_UNITS[newSubject].length > 0 ? (
             <div>
               <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
                 Syllabus Unit (Optional)
@@ -1702,16 +1759,23 @@ export const PlannerView = memo(function PlannerView({
                 ))}
               </select>
             </div>
-          )}
+          ) : null}
 
-          {/* Planned Days */}
+          {/* Planned Days / Sessions */}
           <div>
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Planned Days
+                {newKind === 'homework' ? 'Sessions / Days' : 'Planned Days'}
               </label>
               <span className="tabular-nums text-xs font-bold text-blue-700 dark:text-cyan-300">
-                {newPlannedDays} {newPlannedDays === 1 ? 'Day' : 'Days'} (Day 1–Day {newPlannedDays})
+                {newPlannedDays}{' '}
+                {newPlannedDays === 1
+                  ? newKind === 'homework'
+                    ? 'session (1 slot)'
+                    : 'Day'
+                  : newKind === 'homework'
+                    ? `sessions · ${newPlannedDays} slots`
+                    : `Days (Day 1–Day ${newPlannedDays})`}
               </span>
             </div>
             <div className="mt-1.5 flex items-center gap-1.5">
@@ -1722,6 +1786,7 @@ export const PlannerView = memo(function PlannerView({
                     type="button"
                     onClick={() => {
                       haptics.tick();
+                      newDaysTouchedRef.current = true;
                       setNewPlannedDays(dCount);
                     }}
                     className={`tabular-nums min-h-[34px] rounded-full text-xs font-semibold transition-colors ${
@@ -1730,7 +1795,7 @@ export const PlannerView = memo(function PlannerView({
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
                     }`}
                   >
-                    {dCount}d
+                    {dCount}{newKind === 'homework' ? '' : 'd'}
                   </button>
                 ))}
               </div>
@@ -1739,10 +1804,11 @@ export const PlannerView = memo(function PlannerView({
                 min={1}
                 max={21}
                 value={newPlannedDays}
-                onChange={(e) =>
-                  setNewPlannedDays(Math.max(1, Math.min(21, Math.round(Number(e.target.value) || 1))))
-                }
-                aria-label="Custom planned days"
+                onChange={(e) => {
+                  newDaysTouchedRef.current = true;
+                  setNewPlannedDays(Math.max(1, Math.min(21, Math.round(Number(e.target.value) || 1))));
+                }}
+                aria-label="Custom planned days or sessions"
                 className="ios-glass-control tabular-nums min-h-[42px] w-16 rounded-full px-2 text-center text-xs font-bold focus:outline-none"
               />
             </div>
@@ -1979,7 +2045,11 @@ export const PlannerView = memo(function PlannerView({
                   : 'bg-blue-600 shadow-blue-600/25 dark:bg-blue-500'
             }`}
           >
-            {newPlannedDays > 1 ? `Auto ${newPlannedDays}d` : 'Auto Slots'}
+            {newPlannedDays === 1
+              ? 'Auto 1 Slot'
+              : newKind === 'homework'
+                ? `Auto ${newPlannedDays} Slots`
+                : `Auto ${newPlannedDays}d`}
           </button>
         </div>
       </CrystalSheet>
@@ -2009,8 +2079,10 @@ export const PlannerView = memo(function PlannerView({
             targetTask,
             undefined,
             'auto',
-            openIndices[0],
-            openIndices.length > 1 ? openIndices : undefined,
+            openIndices.length === 1 ? openIndices[0] : undefined,
+            openIndices,
+            true,
+            openIndices.length,
           )
         }
         onToggleLinkedSlotComplete={onToggleLinkedSlotComplete}

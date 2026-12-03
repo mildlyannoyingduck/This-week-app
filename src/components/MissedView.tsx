@@ -62,6 +62,7 @@ interface MissedViewProps {
   onRequestSlotPicker: (
     payload: SmartSlotPickerPayload,
     onConfirm: (suggestion: SlotSuggestion) => void,
+    onConfirmBatch?: (suggestions: SlotSuggestion[]) => void,
   ) => void;
   onToggleLinkedSlotComplete: (slot: TimetableSlot) => void;
   onDeleteLinkedSlot: (slotId: string) => void;
@@ -223,6 +224,7 @@ export const MissedView = memo(function MissedView({
   const [draftImportance, setDraftImportance] = useState<TaskImportance>('high');
   const [draftDeadline, setDraftDeadline] = useState<string>('');
   const [draftAutoBlock, setDraftAutoBlock] = useState(true);
+  const [draftSessionCount, setDraftSessionCount] = useState(1);
 
   // Detail Inspector State & Gap Filler feedback
   const [inspectId, setInspectId] = useState<string | null>(null);
@@ -317,6 +319,7 @@ export const MissedView = memo(function MissedView({
     setDraftImportance('high');
     setDraftDeadline(addDaysISO(todayISO, 3));
     setDraftAutoBlock(true);
+    setDraftSessionCount(1);
     setModalOpen(true);
   };
 
@@ -333,15 +336,17 @@ export const MissedView = memo(function MissedView({
     setDraftImportance(item.importance);
     setDraftDeadline(item.deadlineISO ?? '');
     setDraftAutoBlock(item.autoBlockDefault);
+    setDraftSessionCount(1);
     setModalOpen(true);
   };
 
-  const openSuggesterForItem = (item: MissedLessonItem) => {
+  const openSuggesterForItem = (item: MissedLessonItem, sessionCount = 1) => {
     if (item.rescheduleLocked) return;
     haptics.tap();
     const st = statsById[item.id];
     const rem = st?.remainingMins ?? getEffectiveStudyMins(item);
     const defaultDur = rem <= 60 ? 60 : rem <= 90 ? 90 : 120;
+    const clampedSessions = Math.max(1, Math.min(14, sessionCount));
     onRequestSlotPicker(
       {
         title: item.title,
@@ -351,8 +356,15 @@ export const MissedView = memo(function MissedView({
         importance: item.importance,
         autoBlockDefault: item.autoBlockDefault,
         badgeLabel: `${SUBJECT_META[item.subject].name} · Catch-Up Slot`,
+        allowSessionCount: true,
+        defaultSessionCount: clampedSessions,
+        batchDayIndices:
+          clampedSessions > 1
+            ? Array.from({ length: clampedSessions }, (_, i) => i + 1)
+            : undefined,
       },
       (sug) => onApproveMissedSlots(item, [sug]),
+      (sugs) => onApproveMissedSlots(item, sugs),
     );
   };
 
@@ -415,7 +427,7 @@ export const MissedView = memo(function MissedView({
     setStatusTab('active');
 
     if (andSuggest) {
-      openSuggesterForItem(payload);
+      openSuggesterForItem(payload, editingId ? 1 : draftSessionCount);
     }
   };
 
@@ -619,8 +631,8 @@ export const MissedView = memo(function MissedView({
           </div>
         </div>
 
-        <div className="ios-glass flex items-center gap-1 rounded-full p-1">
-          {(['all', 'biology', 'physics', 'chemistry'] as const).map((sub) => {
+        <div className="ios-glass flex flex-wrap items-center gap-1 rounded-full p-1">
+          {(['all', 'biology', 'physics', 'chemistry', 'other'] as const).map((sub) => {
             const active = subjectFilter === sub;
             const label = sub === 'all' ? 'All' : SUBJECT_META[sub].short;
             return (
@@ -631,7 +643,7 @@ export const MissedView = memo(function MissedView({
                   haptics.tick();
                   setSubjectFilter(sub);
                 }}
-                className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 ${
+                className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap ${
                   active
                     ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                     : 'text-[#0B234A]/75 dark:text-sky-200/80'
@@ -943,8 +955,8 @@ export const MissedView = memo(function MissedView({
           </div>
 
           {/* Subject & Unit */}
-          <div className="ios-glass-control grid grid-cols-3 gap-1 rounded-full p-1">
-            {(['biology', 'physics', 'chemistry'] as SubjectId[]).map((subj) => {
+          <div className="ios-glass-control grid grid-cols-4 gap-1 rounded-full p-1">
+            {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
               const meta = SUBJECT_META[subj];
               const active = draftSubject === subj;
               return (
@@ -956,39 +968,41 @@ export const MissedView = memo(function MissedView({
                     setDraftSubject(subj);
                     setDraftUnitId('');
                   }}
-                  className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 ${
+                  className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                     active ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500' : meta.text
                   }`}
                 >
-                  {meta.name}
+                  {meta.short}
                 </button>
               );
             })}
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-              Syllabus Unit (Optional)
-            </label>
-            <select
-              value={draftUnitId}
-              onChange={(e) => setDraftUnitId(e.target.value)}
-              className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
-            >
-              <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
-                General / Not Unit-Specific
-              </option>
-              {SYLLABUS_UNITS[draftSubject].map((u) => (
-                <option
-                  key={u.id}
-                  value={u.id}
-                  className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
-                >
-                  {u.code}: {u.title}
+          {SYLLABUS_UNITS[draftSubject].length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Syllabus Unit (Optional)
+              </label>
+              <select
+                value={draftUnitId}
+                onChange={(e) => setDraftUnitId(e.target.value)}
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+              >
+                <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                  General / Not Unit-Specific
                 </option>
-              ))}
-            </select>
-          </div>
+                {SYLLABUS_UNITS[draftSubject].map((u) => (
+                  <option
+                    key={u.id}
+                    value={u.id}
+                    className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                  >
+                    {u.code}: {u.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Duration & Playback Speed */}
           <div>
@@ -1153,6 +1167,51 @@ export const MissedView = memo(function MissedView({
             </div>
           </div>
 
+          {!editingId && (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Days / Slots / Sessions
+                </label>
+                <span className="tabular-nums text-[11px] font-bold text-blue-700 dark:text-cyan-300">
+                  {draftSessionCount} {draftSessionCount === 1 ? 'slot (single)' : 'slots'}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <div className="ios-glass-control grid flex-1 grid-cols-5 gap-1 rounded-full p-1">
+                  {[1, 2, 3, 4, 5].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setDraftSessionCount(cnt);
+                      }}
+                      className={`tabular-nums min-h-[32px] rounded-full text-xs font-semibold transition-colors ${
+                        draftSessionCount === cnt
+                          ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                          : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                      }`}
+                    >
+                      {cnt}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={14}
+                  value={draftSessionCount}
+                  onChange={(e) =>
+                    setDraftSessionCount(Math.max(1, Math.min(14, Math.round(Number(e.target.value) || 1))))
+                  }
+                  aria-label="Custom session count"
+                  className="ios-glass-control tabular-nums min-h-[40px] w-16 rounded-full px-2 text-center text-xs font-bold focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="ios-glass-control flex items-center justify-between rounded-full px-4 py-2.5 text-xs font-medium">
             <span className="inline-flex items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 text-emerald-500" />
@@ -1190,7 +1249,9 @@ export const MissedView = memo(function MissedView({
             onClick={() => handleSaveItem(true)}
             className="min-h-[48px] flex-1 rounded-full bg-blue-600 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
           >
-            Save &amp; Suggest Slot
+            {!editingId && draftSessionCount > 1
+              ? `Save & Suggest ${draftSessionCount} Slots`
+              : 'Save & Suggest Slot'}
           </button>
         </div>
       </CrystalSheet>

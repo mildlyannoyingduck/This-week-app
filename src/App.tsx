@@ -176,6 +176,7 @@ import {
   loadUnitCoveredMap,
   loadVaultFromIndexedDB,
   parseVaultBundle,
+  parseVaultBundleWithReport,
   saveCalmBackdrop,
   saveDailyLogs,
   saveFridayAnchor,
@@ -1116,13 +1117,18 @@ export default function App() {
 
   const handleImportBackupJson = useCallback(
     (rawJson: string): { ok: boolean; message: string } => {
-      const parsed = parseVaultBundle(rawJson);
-      if (!parsed) {
+      const report = parseVaultBundleWithReport(rawJson);
+      if (!report) {
         return {
           ok: false,
           message: 'Invalid backup JSON. Please choose a valid This Week backup file or code.',
         };
       }
+      const parsed = report.bundle;
+      const legacyNote =
+        report.removedLegacyRevisionSlots > 0
+          ? ` Removed ${report.removedLegacyRevisionSlots} old 3-day revision slot${report.removedLegacyRevisionSlots === 1 ? '' : 's'}.`
+          : '';
       const summary = applyBundleToReactState(parsed);
       const serialized = exportVaultJson({
         ...parsed.data,
@@ -1148,12 +1154,12 @@ export default function App() {
         );
         return {
           ok: true,
-          message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & recalculated ${summary.totalXp} XP (${summary.league.shortName}, ${summary.totalCrystals}💎).`,
+          message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & recalculated ${summary.totalXp} XP (${summary.league.shortName}, ${summary.totalCrystals}💎).${legacyNote}`,
         };
       }
       return {
         ok: true,
-        message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & ${parsed.data.progression?.xp ?? 0} XP.`,
+        message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & ${parsed.data.progression?.xp ?? 0} XP.${legacyNote}`,
       };
     },
     [applyBundleToReactState, showLeagueBanner],

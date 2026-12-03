@@ -7,7 +7,8 @@ export type TabId =
   | 'papers'
   | 'countdown';
 
-export type SubjectId = 'biology' | 'physics' | 'chemistry';
+export type CoreSubjectId = 'biology' | 'physics' | 'chemistry';
+export type SubjectId = CoreSubjectId | 'other';
 
 export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 

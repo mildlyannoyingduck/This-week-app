@@ -1229,12 +1229,12 @@ export function evaluateArenaBounties(params: {
     const doneIds = params.dailyLogs[wd.dateISO]?.completedSlotIds ?? [];
     for (const sid of doneIds) {
       const sl = params.slots.find((s) => s.id === sid);
-      if (sl) subjectsDoneThisWeek.add(sl.subject);
+      if (sl && sl.subject !== 'other') subjectsDoneThisWeek.add(sl.subject);
     }
   }
   if (subjectsDoneThisWeek.size < 3) {
     for (const t of params.tasks) {
-      if (t.status === 'completed') subjectsDoneThisWeek.add(t.subject);
+      if (t.status === 'completed' && t.subject !== 'other') subjectsDoneThisWeek.add(t.subject);
     }
   }
   const trioProgress = Math.min(3, subjectsDoneThisWeek.size);
