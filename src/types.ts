@@ -61,6 +61,8 @@ export interface ClassPreset {
   defaultAutoBlock?: boolean;
 }
 
+export type RegularSlotKind = 'general' | 'unit-covering' | 'homework' | 'missed';
+
 export interface TimetableSlot {
   id: string;
   day: DayOfWeek;
@@ -81,6 +83,11 @@ export interface TimetableSlot {
   unitId?: string;
   revisionStage?: RevisionStage;
   sourceClassSlotId?: string;
+  checklist?: StudyChecklistItem[];
+  notes?: string;
+  taskKind?: RegularSlotKind;
+  importance?: TaskImportance;
+  deadlineISO?: string;
   weekPattern?: WeekPattern;
   specificDateISO?: string; // One-off YYYY-MM-DD date; when omitted slot repeats weekly
   skippedDates?: string[];  // YYYY-MM-DD dates where a recurring slot is cancelled for that week only

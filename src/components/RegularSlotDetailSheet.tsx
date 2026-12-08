@@ -1,0 +1,719 @@
+import {
+  Calendar,
+  Check,
+  Clock,
+  Layers,
+  Lock,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import {
+  findSyllabusUnit,
+  getSlotVisualMeta,
+  IMPORTANCE_META,
+  isSchoolSlot,
+  SUBJECT_META,
+  SYLLABUS_UNITS,
+} from '../data/previewData';
+import {
+  RegularSlotKind,
+  StudyChecklistItem,
+  SubjectId,
+  TaskImportance,
+  TimetableSlot,
+} from '../types';
+import { addDaysISO, formatShortDateISO, getTodayISO } from '../utils/dateUtils';
+import { haptics } from '../utils/haptics';
+import { CRYSTAL_VALUES, XP_VALUES } from '../utils/progressionEngine';
+import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
+import { CrystalSheet, LiquidSwitch } from './FluidControls';
+
+interface RegularSlotDetailSheetProps {
+  slot: TimetableSlot | null;
+  allSlots: TimetableSlot[];
+  dateISO: string;
+  isCompleted: boolean;
+  xpReward: number;
+  onClose: () => void;
+  onToggleComplete: () => void;
+  onUpdateSlot: (updated: TimetableSlot) => void;
+  onDeleteSlot?: (slotId: string) => void;
+  onConvertToSeries?: (slot: TimetableSlot) => void;
+  onOpenTimetable?: () => void;
+}
+
+const TASK_KIND_OPTIONS: { id: RegularSlotKind; label: string }[] = [
+  { id: 'general', label: 'General' },
+  { id: 'unit-covering', label: 'Unit Covering' },
+  { id: 'homework', label: 'Homework' },
+  { id: 'missed', label: 'Missed' },
+];
+
+export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
+  slot,
+  allSlots,
+  dateISO,
+  isCompleted,
+  xpReward,
+  onClose,
+  onToggleComplete,
+  onUpdateSlot,
+  onDeleteSlot,
+  onConvertToSeries,
+  onOpenTimetable,
+}: RegularSlotDetailSheetProps) {
+  const todayISO = getTodayISO();
+
+  const [titleDraft, setTitleDraft] = useState('');
+  const [subjectDraft, setSubjectDraft] = useState<SubjectId>('biology');
+  const [taskKindDraft, setTaskKindDraft] = useState<RegularSlotKind>('general');
+  const [unitIdDraft, setUnitIdDraft] = useState('');
+  const [sourceClassIdDraft, setSourceClassIdDraft] = useState('');
+  const [importanceDraft, setImportanceDraft] = useState<TaskImportance>('medium');
+  const [deadlineDraft, setDeadlineDraft] = useState('');
+  const [notesDraft, setNotesDraft] = useState('');
+  const [autoBlockDraft, setAutoBlockDraft] = useState(true);
+  const [newCheckText, setNewCheckText] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!slot) return;
+    setTitleDraft(slot.title);
+    setSubjectDraft(slot.subject);
+    setTaskKindDraft(slot.taskKind ?? 'general');
+    setUnitIdDraft(slot.unitId ?? '');
+    setSourceClassIdDraft(slot.sourceClassSlotId ?? '');
+    setImportanceDraft(slot.importance ?? 'medium');
+    setDeadlineDraft(slot.deadlineISO ?? '');
+    setNotesDraft(
+      slot.notes ??
+        (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
+    );
+    setAutoBlockDraft(slot.autoBlock);
+    setNewCheckText('');
+    setConfirmDelete(false);
+  }, [slot?.id]);
+
+  const classOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{
+      id: string;
+      title: string;
+      subject: SubjectId;
+      day: TimetableSlot['day'];
+      label: string;
+    }> = [];
+    for (const s of allSlots) {
+      if (s.category !== 'class' || isSchoolSlot(s)) continue;
+      const key = `${s.subject}::${s.title}::${s.day}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: s.id,
+        title: s.title,
+        subject: s.subject,
+        day: s.day,
+        label: `${s.title} (${s.day})`,
+      });
+    }
+    return list;
+  }, [allSlots]);
+
+  if (!slot) return null;
+
+  const isSchool = isSchoolSlot(slot);
+  const isClass = slot.category === 'class';
+  const visual = getSlotVisualMeta({ ...slot, subject: isClass ? slot.subject : subjectDraft });
+  const durationMins = getDurationMinutes(slot.startTime, slot.endTime);
+  const checklist = slot.checklist ?? [];
+  const doneCount = checklist.filter((c) => c.done).length;
+  const pct = checklist.length > 0 ? Math.round((doneCount / checklist.length) * 100) : 0;
+
+  const handleToggleItem = (itemId: string) => {
+    haptics.tick();
+    const updatedChecklist = checklist.map((c) =>
+      c.id === itemId ? { ...c, done: !c.done } : c,
+    );
+    onUpdateSlot({
+      ...slot,
+      checklist: updatedChecklist,
+    });
+  };
+
+  const handleAddItem = () => {
+    const clean = newCheckText.trim();
+    if (!clean) return;
+    haptics.tick();
+    const item: StudyChecklistItem = {
+      id: `chk-${Date.now()}-${checklist.length}`,
+      text: clean,
+      done: false,
+    };
+    onUpdateSlot({
+      ...slot,
+      checklist: [...checklist, item],
+    });
+    setNewCheckText('');
+  };
+
+  const handleDeleteItem = (itemId: string) => {
+    haptics.tap();
+    onUpdateSlot({
+      ...slot,
+      checklist: checklist.filter((c) => c.id !== itemId),
+    });
+  };
+
+  const handleResetChecks = () => {
+    if (checklist.length === 0) return;
+    haptics.tap();
+    const base = Date.now();
+    // Regenerate IDs so weekly slots keep previously earned XP and are ready for a new week
+    const resetList = checklist.map((c, idx) => ({
+      id: `chk-${base}-${idx}`,
+      text: c.text,
+      done: false,
+    }));
+    onUpdateSlot({
+      ...slot,
+      checklist: resetList,
+    });
+  };
+
+  const handleSaveMetadata = () => {
+    haptics.success();
+    const unitObj = findSyllabusUnit(unitIdDraft);
+    const cleanTitle = titleDraft.trim();
+    const fallbackTitle = isClass
+      ? slot.title
+      : unitObj
+        ? `${unitObj.code}: ${unitObj.title}`
+        : `Self-Study · ${SUBJECT_META[subjectDraft].short}`;
+    const cleanNotes = notesDraft.trim();
+    const typeSubtitle =
+      taskKindDraft === 'homework'
+        ? 'Homework'
+        : taskKindDraft === 'unit-covering'
+          ? unitObj
+            ? `${unitObj.code} · ${unitObj.title}`
+            : 'Unit Covering'
+          : taskKindDraft === 'missed'
+            ? 'Missed Catch-Up'
+            : unitObj
+              ? `${unitObj.code} · ${unitObj.title}`
+              : 'Focused revision block';
+
+    onUpdateSlot({
+      ...slot,
+      subject: isClass ? slot.subject : subjectDraft,
+      title: isClass ? slot.title : cleanTitle || fallbackTitle,
+      subtitle: isClass ? slot.subtitle : cleanNotes || typeSubtitle,
+      notes: cleanNotes || undefined,
+      unitId: isSchool ? undefined : unitIdDraft || undefined,
+      taskKind: isClass ? undefined : taskKindDraft,
+      sourceClassSlotId:
+        !isClass && taskKindDraft === 'homework' && sourceClassIdDraft
+          ? sourceClassIdDraft
+          : undefined,
+      importance: isSchool ? undefined : importanceDraft,
+      deadlineISO: isSchool ? undefined : deadlineDraft || undefined,
+      autoBlock: isSchool ? false : autoBlockDraft,
+    });
+    onClose();
+  };
+
+  return (
+    <CrystalSheet
+      open={true}
+      onClose={onClose}
+      maxWidthClass="max-w-lg"
+      footer={
+        <div className="flex items-center gap-2">
+          {onDeleteSlot && !confirmDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                setConfirmDelete(true);
+              }}
+              aria-label="Delete slot"
+              className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center justify-center rounded-full px-4 text-xs font-semibold text-orange-600 dark:text-orange-300"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+          {onDeleteSlot && confirmDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onDeleteSlot(slot.id);
+                onClose();
+              }}
+              className="min-h-[46px] rounded-full bg-rose-600 px-4 text-xs font-semibold text-white"
+            >
+              Confirm Delete
+            </button>
+          )}
+          {!isClass && !slot.linkedTaskId && onConvertToSeries && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onConvertToSeries(slot);
+                onClose();
+              }}
+              title="Turn into a multi-day Study Series in Planner"
+              className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>To Series</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSaveMetadata}
+            className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
+          >
+            Save & Close
+          </button>
+        </div>
+      }
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className={`font-bold ${visual.text}`}>{visual.name}</span>
+            <span className="opacity-45">·</span>
+            <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
+              {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)} (
+              {formatDuration(durationMins)})
+            </span>
+            <span className="opacity-45">·</span>
+            <span className="font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+              {slot.specificDateISO ? formatShortDateISO(slot.specificDateISO) : `Weekly ${slot.day}`}
+            </span>
+          </div>
+          <h2 className="mt-1 truncate text-lg font-bold text-[#07142B] dark:text-white">
+            {titleDraft || slot.title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close slot details"
+          className="ios-glass-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Complete Toggle + Open Timetable */}
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            haptics.success();
+            onToggleComplete();
+          }}
+          className={`flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full px-4 text-xs font-bold transition-colors ${
+            isCompleted
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'ios-glass-control border border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
+          <Check className="h-4 w-4 stroke-[2.5]" />
+          <span>
+            {isCompleted
+              ? `Completed ✓ (${formatShortDateISO(dateISO)})`
+              : `Mark Complete (+${xpReward} XP)`}
+          </span>
+        </button>
+        {onOpenTimetable && (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tick();
+              onClose();
+              onOpenTimetable();
+            }}
+            className="ios-glass-control inline-flex min-h-[42px] items-center gap-1 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            <span>Timetable</span>
+          </button>
+        )}
+      </div>
+
+      {/* Checklist Card */}
+      <div className="ios-glass-tile mt-4 rounded-[24px] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-[#07142B] dark:text-white">
+              {isClass ? 'Class Checklist (Optional)' : 'Task Checkboxes'}
+            </h3>
+            <p className="tabular-nums text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+              {checklist.length === 0
+                ? `+${XP_VALUES.checklistSubItem} XP · +${CRYSTAL_VALUES.checklistSubItem}💎 per check`
+                : `${doneCount}/${checklist.length} done · +${XP_VALUES.checklistSubItem} XP each`}
+            </p>
+          </div>
+          {doneCount > 0 && (
+            <button
+              type="button"
+              onClick={handleResetChecks}
+              title="Uncheck all items manually (keeps past XP)"
+              className="ios-glass-control tactile-press inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-blue-700 dark:text-cyan-300"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset Checks</span>
+            </button>
+          )}
+        </div>
+
+        {checklist.length > 0 && (
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${visual.bar}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        )}
+
+        {checklist.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {checklist.map((item) => (
+              <div
+                key={item.id}
+                className="ios-glass-control flex min-h-[44px] items-center justify-between gap-2 rounded-[18px] px-3 py-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleToggleItem(item.id)}
+                  className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                >
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                      item.done
+                        ? 'border-emerald-500 bg-emerald-500 text-white shadow-sm'
+                        : 'border-blue-500/45 bg-white/40 dark:border-cyan-300/45 dark:bg-white/5'
+                    }`}
+                  >
+                    {item.done && <Check className="animate-check-pop h-3.5 w-3.5 stroke-[3]" />}
+                  </span>
+                  <span
+                    className={`text-xs font-medium ${
+                      item.done
+                        ? 'line-through opacity-60'
+                        : 'text-[#07142B] dark:text-white'
+                    }`}
+                  >
+                    {item.text}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteItem(item.id)}
+                  aria-label={`Remove ${item.text}`}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-orange-600/80 hover:bg-orange-500/15 dark:text-orange-300/80"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 flex gap-2">
+          <input
+            type="text"
+            value={newCheckText}
+            onChange={(e) => setNewCheckText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddItem();
+              }
+            }}
+            placeholder={
+              isClass
+                ? 'e.g., Bring 2023 MCQ tute, revise notes...'
+                : 'Add checkbox item (e.g., Q10–Q20, essay, revise)...'
+            }
+            className="ios-glass-control min-h-[42px] flex-1 rounded-full px-3.5 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+          />
+          <button
+            type="button"
+            onClick={handleAddItem}
+            disabled={!newCheckText.trim()}
+            className="inline-flex min-h-[42px] items-center gap-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white transition-transform duration-100 active:scale-95 disabled:opacity-40 dark:bg-blue-500"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Metadata Editor */}
+      <div className="mt-4 space-y-3">
+        {!isClass && (
+          <>
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Slot Name
+              </label>
+              <input
+                type="text"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                placeholder="e.g., Mechanics Past Paper, Unit 4 Flashcards..."
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Subject / Category
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
+                  const meta = SUBJECT_META[subj];
+                  const active = subjectDraft === subj;
+                  return (
+                    <button
+                      key={subj}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setSubjectDraft(subj);
+                        if (subj === 'other') setUnitIdDraft('');
+                        else {
+                          const curUnit = findSyllabusUnit(unitIdDraft);
+                          if (curUnit && curUnit.subject !== subj) setUnitIdDraft('');
+                        }
+                      }}
+                      className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500' : meta.text
+                      }`}
+                    >
+                      {subj === 'other' ? meta.name : meta.short}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Task Type
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                {TASK_KIND_OPTIONS.map((opt) => {
+                  const active = taskKindDraft === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setTaskKindDraft(opt.id);
+                      }}
+                      className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? opt.id === 'homework'
+                            ? 'bg-amber-500 text-white shadow-sm'
+                            : opt.id === 'missed'
+                              ? 'bg-orange-500 text-white shadow-sm'
+                              : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                          : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                      }`}
+                    >
+                      {opt.id === 'unit-covering' ? 'Unit' : opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {taskKindDraft === 'homework' && classOptions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  From Class (Optional)
+                </label>
+                <select
+                  value={sourceClassIdDraft}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setSourceClassIdDraft(cid);
+                    const picked = classOptions.find((c) => c.id === cid);
+                    if (picked) setSubjectDraft(picked.subject);
+                  }}
+                  className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                >
+                  <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                    Any / General Homework
+                  </option>
+                  {classOptions.map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                    >
+                      {SUBJECT_META[c.subject].short} · {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Select a Syllabus Unit (Self-Study Bio/Phy/Chem, or Class slots optional link) */}
+        {!isSchool && SYLLABUS_UNITS[isClass ? slot.subject : subjectDraft].length > 0 && (
+          <div>
+            <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+              Select a Unit (Optional)
+            </label>
+            <select
+              value={unitIdDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setUnitIdDraft(val);
+                if (
+                  val &&
+                  !isClass &&
+                  (!titleDraft.trim() || titleDraft.startsWith('Self-Study · '))
+                ) {
+                  const u = findSyllabusUnit(val);
+                  if (u) setTitleDraft(`${u.code}: ${u.title}`);
+                }
+              }}
+              className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+            >
+              <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                General / No Specific Unit
+              </option>
+              {SYLLABUS_UNITS[isClass ? slot.subject : subjectDraft].map((u) => (
+                <option
+                  key={u.id}
+                  value={u.id}
+                  className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                >
+                  {u.code}: {u.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {!isClass && (
+          <>
+            {/* Priority & Optional Deadline */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Priority
+                </label>
+                <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                  {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
+                    <button
+                      key={imp}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setImportanceDraft(imp);
+                      }}
+                      className={`min-h-[32px] rounded-full text-[10.5px] font-semibold transition-colors ${
+                        importanceDraft === imp
+                          ? IMPORTANCE_META[imp].activeClass
+                          : IMPORTANCE_META[imp].text
+                      }`}
+                    >
+                      {IMPORTANCE_META[imp].short}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Deadline (Optional)
+                  </label>
+                  {deadlineDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setDeadlineDraft('')}
+                      className="text-[10.5px] font-semibold text-orange-600 dark:text-orange-300"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="ios-glass-control mt-1 flex min-h-[40px] items-center justify-between gap-2 rounded-full px-3">
+                  <Calendar className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-300" />
+                  <input
+                    type="date"
+                    value={deadlineDraft}
+                    min={todayISO}
+                    onChange={(e) => setDeadlineDraft(e.target.value)}
+                    className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                  />
+                  {!deadlineDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setDeadlineDraft(addDaysISO(todayISO, 1))}
+                      className="shrink-0 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
+                    >
+                      +1d
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div>
+          <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+            Notes (Optional)
+          </label>
+          <textarea
+            rows={2}
+            value={notesDraft}
+            onChange={(e) => setNotesDraft(e.target.value)}
+            placeholder="Session notes, page numbers, questions..."
+            className="ios-glass-control mt-1 w-full rounded-[22px] px-4 py-2.5 text-xs text-[#07142B] placeholder:text-[#0B234A]/45 focus:outline-none dark:text-white dark:placeholder:text-sky-200/45"
+          />
+        </div>
+
+        {isSchool ? (
+          <div className="ios-glass-school flex items-center justify-between rounded-full border px-4 py-2.5 text-xs font-semibold">
+            <span className="inline-flex items-center gap-2">
+              <Unlock className="h-3.5 w-3.5" />
+              <span>Phone stays unlocked during School</span>
+            </span>
+          </div>
+        ) : (
+          <div className="ios-glass-control flex items-center justify-between rounded-full px-4 py-2.5">
+            <span className="inline-flex items-center gap-2 text-xs font-medium">
+              <Lock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Auto-Lock Phone</span>
+            </span>
+            <LiquidSwitch
+              checked={autoBlockDraft}
+              onToggle={() => setAutoBlockDraft((v) => !v)}
+              ariaLabel="Toggle Auto-Lock Phone"
+              activeColorClass="bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+            />
+          </div>
+        )}
+      </div>
+    </CrystalSheet>
+  );
+});

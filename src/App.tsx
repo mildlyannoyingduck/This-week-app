@@ -1590,14 +1590,33 @@ export default function App() {
     }
   }, []);
 
-  const handleUpdateSlot = useCallback((updatedSlot: TimetableSlot) => {
-    const normalized = isSchoolSlot(updatedSlot)
-      ? { ...updatedSlot, autoBlock: false, isSchool: true }
-      : updatedSlot;
-    setSlots((prev) =>
-      prev.map((slot) => (slot.id === normalized.id ? normalized : slot)),
-    );
-  }, []);
+  const handleUpdateSlot = useCallback(
+    (updatedSlot: TimetableSlot) => {
+      const normalized = isSchoolSlot(updatedSlot)
+        ? { ...updatedSlot, autoBlock: false, isSchool: true }
+        : updatedSlot;
+      const prevSlot = slotsRef.current.find((s) => s.id === normalized.id);
+      if (prevSlot) {
+        const prevMap = new Map((prevSlot.checklist ?? []).map((c) => [c.id, c.done]));
+        for (const item of normalized.checklist ?? []) {
+          const wasDone = prevMap.get(item.id) ?? false;
+          if (wasDone !== item.done) {
+            syncEntityReward(
+              `chk-slot:${normalized.id}:${item.id}`,
+              item.done,
+              XP_VALUES.checklistSubItem,
+              CRYSTAL_VALUES.checklistSubItem,
+              `Step: ${item.text}`,
+            );
+          }
+        }
+      }
+      setSlots((prev) =>
+        prev.map((slot) => (slot.id === normalized.id ? normalized : slot)),
+      );
+    },
+    [syncEntityReward],
+  );
 
   const handleDeleteSlot = useCallback((slotId: string) => {
     const deletedSlot = slotsRef.current.find((s) => s.id === slotId);
@@ -2091,6 +2110,58 @@ export default function App() {
       handleSelectTab('planner');
     },
     [handleSelectTab],
+  );
+
+  const handleConvertSlotToSeries = useCallback(
+    (slot: TimetableSlot) => {
+      if (slot.linkedTaskId) {
+        openPlannerTask(slot.linkedTaskId);
+        return;
+      }
+      const dur = Math.max(30, getDurationMinutes(slot.startTime, slot.endTime));
+      const newTaskId = `series-from-slot-${Date.now()}`;
+      const mappedKind: StudyTask['kind'] =
+        slot.taskKind === 'homework'
+          ? 'homework'
+          : slot.taskKind === 'missed'
+            ? 'missed'
+            : 'task';
+      const createdTask: StudyTask = {
+        id: newTaskId,
+        title: slot.title,
+        subject: slot.subject,
+        unitId: slot.unitId,
+        kind: mappedKind,
+        plannedDays: 2,
+        sourceClassSlotId: slot.sourceClassSlotId,
+        defaultSessionMins: dur,
+        deadlineISO: slot.deadlineISO,
+        importance: slot.importance ?? 'medium',
+        checklist: (slot.checklist ?? []).map((item) => ({
+          ...item,
+          dayIndex: item.dayIndex ?? 1,
+        })),
+        notes: slot.notes ?? (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
+        status: 'active',
+        order: tasksRef.current.length,
+        createdAtISO: getTodayISO(),
+        autoBlockDefault: slot.autoBlock,
+      };
+      setTasks((prev) => [...prev, createdTask]);
+      setSlots((prev) =>
+        prev.map((s) =>
+          s.id === slot.id
+            ? {
+                ...s,
+                linkedTaskId: newTaskId,
+                seriesDayIndex: 1,
+              }
+            : s,
+        ),
+      );
+      openPlannerTask(newTaskId);
+    },
+    [openPlannerTask],
   );
 
   const handleCreateOrOpenReviewTask = useCallback(
@@ -3603,7 +3674,11 @@ export default function App() {
               unreviewedPapersCount={unreviewedPapersCount}
               onToggleSlotComplete={handleToggleSlotComplete}
               onMarkSlotIncomplete={handleMarkSlotIncomplete}
+              onUpdateSlot={handleUpdateSlot}
+              onDeleteSlot={handleDeleteSlot}
               onToggleTaskComplete={handleToggleTaskComplete}
+              onUpdateTask={handleUpdateTask}
+              onConvertSlotToSeries={handleConvertSlotToSeries}
               onToggleMissedCovered={handleToggleMissedCovered}
               onQuickAddSlot={handleAddSlot}
               onQuickAddTask={handleAddTask}
@@ -3647,6 +3722,7 @@ export default function App() {
               onOpenReviseLoop={setReviseLoopClassSlot}
               onToggleSlotComplete={handleToggleSlotComplete}
               onOpenPlannerForTask={openPlannerTask}
+              onConvertSlotToSeries={handleConvertSlotToSeries}
               onOpenMissedPage={handleGoToMissed}
               onOpenAutoPlanDay={handleOpenAutoPlanDay}
             />

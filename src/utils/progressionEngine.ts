@@ -969,7 +969,20 @@ export function recalculateProgressionFromHistory(params: {
     }
   }
 
-  // 2. Planner Tasks & Checklist sub-steps
+  // 2. Planner Tasks, Timetable Slot Checklists & sub-steps
+  for (const slot of params.slots) {
+    for (const item of slot.checklist ?? []) {
+      if (item.done) {
+        recordEntity(
+          `chk-slot:${slot.id}:${item.id}`,
+          XP_VALUES.checklistSubItem,
+          CRYSTAL_VALUES.checklistSubItem,
+        );
+        checklistsCount += 1;
+      }
+    }
+  }
+
   for (const task of params.tasks) {
     for (const item of task.checklist ?? []) {
       if (item.done) {
@@ -1209,10 +1222,15 @@ export function evaluateArenaBounties(params: {
   const todayDoneSlots = params.dailyLogs[todayISO]?.completedSlotIds.length ?? 0;
   const rewardedKeys = Object.keys(params.progression.rewardedEntities ?? {});
   const tasksDoneCount = params.tasks.filter((t) => t.status === 'completed').length;
-  const checklistDoneCount = params.tasks.reduce(
-    (acc, t) => acc + t.checklist.filter((c) => c.done).length,
-    0,
-  );
+  const checklistDoneCount =
+    params.tasks.reduce(
+      (acc, t) => acc + t.checklist.filter((c) => c.done).length,
+      0,
+    ) +
+    params.slots.reduce(
+      (acc, s) => acc + (s.checklist ?? []).filter((c) => c.done).length,
+      0,
+    );
   const coveredUnitsCount = Object.values(params.unitCoveredMap).filter(Boolean).length;
   const coveredMissedCount = params.missedItems.filter((m) => m.status === 'covered').length;
   const reviewedPapersCount = params.papers.filter((p) => p.reviewStatus === 'reviewed').length;

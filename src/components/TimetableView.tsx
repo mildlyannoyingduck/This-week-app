@@ -14,6 +14,7 @@ import {
   Navigation,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
   Unlock,
   X,
@@ -23,12 +24,15 @@ import { createPortal } from 'react-dom';
 import {
   CLASS_PRESETS,
   DAYS_ORDER,
+  findSyllabusUnit,
   getSlotGlassClass,
   getSlotVisualMeta,
+  IMPORTANCE_META,
   isSchoolSlot,
   LEGACY_PRESET_MAP,
   SCHOOL_VISUAL_META,
   SUBJECT_META,
+  SYLLABUS_UNITS,
 } from '../data/previewData';
 import {
   ClassMode,
@@ -38,12 +42,16 @@ import {
   FridayWeekMode,
   FridayWeekOverrides,
   MissedLessonItem,
+  RegularSlotKind,
   SlotCategory,
+  StudyChecklistItem,
   StudyTask,
   SubjectId,
+  TaskImportance,
   TimetableSlot,
 } from '../types';
 import {
+  addDaysISO,
   formatShortDateISO,
   formatWeekOffsetLabel,
   formatWeekRange,
@@ -53,7 +61,7 @@ import {
   parseISODateLocal,
 } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
-import { computeSlotReward } from '../utils/progressionEngine';
+import { computeSlotReward, CRYSTAL_VALUES, XP_VALUES } from '../utils/progressionEngine';
 import {
   computePhysicalTravelVisuals,
   getActiveSlotsForWeek,
@@ -95,6 +103,7 @@ interface TimetableViewProps {
   onOpenReviseLoop: (classSlot: TimetableSlot) => void;
   onToggleSlotComplete?: (dateISO: string, slotId: string) => void;
   onOpenPlannerForTask?: (taskId: string) => void;
+  onConvertSlotToSeries?: (slot: TimetableSlot) => void;
   onOpenMissedPage?: () => void;
   onOpenAutoPlanDay?: () => void;
 }
@@ -164,6 +173,7 @@ export const TimetableView = memo(function TimetableView({
   onOpenReviseLoop,
   onToggleSlotComplete,
   onOpenPlannerForTask,
+  onConvertSlotToSeries,
   onOpenMissedPage,
   onOpenAutoPlanDay,
 }: TimetableViewProps) {
@@ -305,7 +315,17 @@ export const TimetableView = memo(function TimetableView({
   const [planReviseLoop, setPlanReviseLoop] = useState<boolean>(true);
 
   const [selfSubject, setSelfSubject] = useState<SubjectId>('biology');
+  const [selfTitle, setSelfTitle] = useState('');
+  const [selfTaskKind, setSelfTaskKind] = useState<RegularSlotKind>('general');
+  const [selfUnitId, setSelfUnitId] = useState('');
+  const [selfSourceClassSlotId, setSelfSourceClassSlotId] = useState('');
+  const [selfImportance, setSelfImportance] = useState<TaskImportance>('medium');
+  const [selfDeadlineISO, setSelfDeadlineISO] = useState('');
   const [selfNote, setSelfNote] = useState('');
+  const [slotChecklist, setSlotChecklist] = useState<StudyChecklistItem[]>([]);
+  const [slotChecklistDraft, setSlotChecklistDraft] = useState('');
+  const [classChecklistOpen, setClassChecklistOpen] = useState(false);
+  const [showSlotMetaExtras, setShowSlotMetaExtras] = useState(false);
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('11:00');
   const [autoBlock, setAutoBlock] = useState(true);
@@ -460,6 +480,31 @@ export const TimetableView = memo(function TimetableView({
     }
   };
 
+  const classOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{
+      id: string;
+      title: string;
+      subject: SubjectId;
+      day: DayOfWeek;
+      label: string;
+    }> = [];
+    for (const s of slots) {
+      if (s.category !== 'class' || isSchoolSlot(s)) continue;
+      const key = `${s.subject}::${s.title}::${s.day}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: s.id,
+        title: s.title,
+        subject: s.subject,
+        day: s.day,
+        label: `${s.title} (${s.day})`,
+      });
+    }
+    return list;
+  }, [slots]);
+
   const openCreatorForDay = (day: DayOfWeek) => {
     haptics.tap();
     const targetDayDate = weekDays.find((d) => d.day === day)?.dateISO ?? getTodayISO();
@@ -474,7 +519,17 @@ export const TimetableView = memo(function TimetableView({
     setCategory('class');
     applyPresetDefaults(CLASS_PRESETS[0].id);
     setSelfSubject('biology');
+    setSelfTitle('');
+    setSelfTaskKind('general');
+    setSelfUnitId('');
+    setSelfSourceClassSlotId('');
+    setSelfImportance('medium');
+    setSelfDeadlineISO('');
     setSelfNote('');
+    setSlotChecklist([]);
+    setSlotChecklistDraft('');
+    setClassChecklistOpen(false);
+    setShowSlotMetaExtras(false);
     setStartTime('08:00');
     setEndTime('11:00');
     setAutoBlock(true);
@@ -499,6 +554,8 @@ export const TimetableView = memo(function TimetableView({
     setRepeatScope(slot.specificDateISO ? 'one-off' : 'recurring');
     setSpecificDateInput(slot.specificDateISO ?? fallbackWeekDate);
     setCategory(slot.category);
+    setSlotChecklist(slot.checklist ? slot.checklist.map((c) => ({ ...c })) : []);
+    setSlotChecklistDraft('');
     if (slot.category === 'class') {
       const mapped = LEGACY_PRESET_MAP[slot.classPresetId ?? ''] ?? slot.classPresetId ?? CLASS_PRESETS[0].id;
       const preset = CLASS_PRESETS.find((c) => c.id === mapped) ?? CLASS_PRESETS[0];
@@ -507,19 +564,63 @@ export const TimetableView = memo(function TimetableView({
       setTravelBeforeMins(slot.travelBeforeMins ?? preset.defaultTravelBeforeMins);
       setTravelAfterMins(slot.travelAfterMins ?? preset.defaultTravelAfterMins);
       setPlanReviseLoop(false);
+      setSelfUnitId(slot.unitId ?? '');
+      setSelfNote(slot.notes ?? '');
+      setSelfTitle('');
+      setSelfTaskKind('general');
+      setSelfSourceClassSlotId('');
+      setSelfImportance('medium');
+      setSelfDeadlineISO('');
+      setClassChecklistOpen(
+        Boolean((slot.checklist?.length ?? 0) > 0 || slot.unitId || slot.notes),
+      );
+      setShowSlotMetaExtras(false);
     } else {
       setSelfSubject(slot.subject);
-      setSelfNote(slot.subtitle);
+      setSelfTitle(slot.title);
+      setSelfTaskKind(slot.taskKind ?? 'general');
+      setSelfUnitId(slot.unitId ?? '');
+      setSelfSourceClassSlotId(slot.sourceClassSlotId ?? '');
+      setSelfImportance(slot.importance ?? 'medium');
+      setSelfDeadlineISO(slot.deadlineISO ?? '');
+      setSelfNote(
+        slot.notes ??
+          (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
+      );
       setClassMode('online');
       setTravelBeforeMins(0);
       setTravelAfterMins(0);
       setPlanReviseLoop(false);
+      setClassChecklistOpen(false);
+      setShowSlotMetaExtras(
+        Boolean(slot.deadlineISO || (slot.importance && slot.importance !== 'medium')),
+      );
     }
     setStartTime(slot.startTime);
     setEndTime(slot.endTime);
     setAutoBlock(slot.autoBlock);
     setClassDropdownOpen(false);
     setSheetOpen(true);
+  };
+
+  const handleAddChecklistItem = () => {
+    const clean = slotChecklistDraft.trim();
+    if (!clean) return;
+    haptics.tick();
+    setSlotChecklist((prev) => [
+      ...prev,
+      { id: `chk-${Date.now()}-${prev.length}`, text: clean, done: false },
+    ]);
+    setSlotChecklistDraft('');
+  };
+
+  const handleResetSlotChecks = () => {
+    if (slotChecklist.length === 0) return;
+    haptics.tap();
+    const base = Date.now();
+    setSlotChecklist((prev) =>
+      prev.map((c, idx) => ({ id: `chk-${base}-${idx}`, text: c.text, done: false })),
+    );
   };
 
   const handleSaveSlot = () => {
@@ -534,6 +635,29 @@ export const TimetableView = memo(function TimetableView({
 
     const isSchoolChoice = category === 'class' && Boolean(selectedPreset.isSchool);
     const effectiveAutoBlock = isSchoolChoice ? false : autoBlock;
+    const unitObj = !isSchoolChoice ? findSyllabusUnit(selfUnitId) : undefined;
+    const cleanNotes = selfNote.trim();
+    const cleanChecklist = !isSchoolChoice && slotChecklist.length > 0 ? slotChecklist : undefined;
+
+    const kindLabel =
+      selfTaskKind === 'homework'
+        ? 'Homework'
+        : selfTaskKind === 'unit-covering'
+          ? unitObj
+            ? `${unitObj.code} · ${unitObj.title}`
+            : 'Unit Covering'
+          : selfTaskKind === 'missed'
+            ? 'Missed Catch-Up'
+            : unitObj
+              ? `${unitObj.code} · ${unitObj.title}`
+              : 'Focused revision block';
+
+    const resolvedSelfTitle = existingSlot?.linkedTaskId
+      ? existingSlot.title
+      : selfTitle.trim() ||
+        (unitObj
+          ? `${unitObj.code}: ${unitObj.title}`
+          : `Self-Study · ${SUBJECT_META[selfSubject].short}`);
 
     const slotPayload: TimetableSlot =
       category === 'class'
@@ -556,6 +680,9 @@ export const TimetableView = memo(function TimetableView({
             travelAfterMins: !isSchoolChoice && classMode === 'physical' ? travelAfterMins : 0,
             linkedTaskId: existingSlot?.linkedTaskId,
             seriesDayIndex: existingSlot?.seriesDayIndex,
+            unitId: !isSchoolChoice && selfUnitId ? selfUnitId : undefined,
+            checklist: cleanChecklist,
+            notes: !isSchoolChoice && cleanNotes ? cleanNotes : undefined,
             specificDateISO: isOneOff ? specificDateInput : undefined,
             skippedDates: isOneOff ? undefined : existingSlot?.skippedDates,
             weekPattern: isOneOff ? undefined : existingSlot?.weekPattern,
@@ -569,10 +696,19 @@ export const TimetableView = memo(function TimetableView({
             endTime,
             category: 'self-study',
             subject: selfSubject,
-            title: existingSlot?.linkedTaskId
-              ? existingSlot.title
-              : `Self-Study · ${SUBJECT_META[selfSubject].short}`,
-            subtitle: selfNote.trim() || 'Focused revision block',
+            title: resolvedSelfTitle,
+            subtitle: cleanNotes || kindLabel,
+            notes: cleanNotes || undefined,
+            unitId: selfUnitId || undefined,
+            taskKind: existingSlot?.linkedTaskId ? existingSlot.taskKind : selfTaskKind,
+            sourceClassSlotId:
+              existingSlot?.sourceClassSlotId ??
+              (selfTaskKind === 'homework' && selfSourceClassSlotId
+                ? selfSourceClassSlotId
+                : undefined),
+            importance: selfImportance,
+            deadlineISO: selfDeadlineISO || undefined,
+            checklist: cleanChecklist,
             autoBlock: effectiveAutoBlock,
             mode: 'online',
             travelBeforeMins: 0,
@@ -581,7 +717,6 @@ export const TimetableView = memo(function TimetableView({
             linkedMissedId: existingSlot?.linkedMissedId,
             revisionStage: existingSlot?.revisionStage,
             seriesDayIndex: existingSlot?.seriesDayIndex,
-            sourceClassSlotId: existingSlot?.sourceClassSlotId,
             specificDateISO: isOneOff ? specificDateInput : undefined,
             skippedDates: isOneOff ? undefined : existingSlot?.skippedDates,
           };
@@ -1720,8 +1855,11 @@ export const TimetableView = memo(function TimetableView({
                                 </p>
                               )}
                               {heightPx >= 54 && (
-                                <p className="tabular-nums mt-0.5 text-[10px] opacity-75">
+                                <p className="tabular-nums mt-0.5 truncate text-[10px] opacity-75">
                                   {slot.startTime}–{slot.endTime}
+                                  {(slot.checklist?.length ?? 0) > 0
+                                    ? ` · ✓${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length}`
+                                    : ''}
                                 </p>
                               )}
                             </div>
@@ -1873,9 +2011,21 @@ export const TimetableView = memo(function TimetableView({
                                 if (slot.seriesDayIndex) {
                                   return `Day ${slot.seriesDayIndex} · Series`;
                                 }
+                                if (slot.taskKind === 'homework') return 'Homework';
+                                if (slot.taskKind === 'unit-covering') return 'Unit Covering';
+                                if (slot.taskKind === 'missed') return 'Missed Catch-Up';
                                 return 'Self-Study';
                               })()}
                             </span>
+                            {slot.unitId && (() => {
+                              const u = findSyllabusUnit(slot.unitId);
+                              return u ? (
+                                <>
+                                  <span className="opacity-50">·</span>
+                                  <span className="font-semibold opacity-85">{u.code}</span>
+                                </>
+                              ) : null;
+                            })()}
                             {slot.specificDateISO && (
                               <>
                                 <span className="opacity-50">·</span>
@@ -1900,6 +2050,23 @@ export const TimetableView = memo(function TimetableView({
                           <p className="mt-0.5 truncate text-xs text-[#0B234A]/75 dark:text-sky-100/80">
                             {slot.subtitle}
                           </p>
+                          {(slot.checklist?.length ?? 0) > 0 && (() => {
+                            const doneCh = slot.checklist!.filter((c) => c.done).length;
+                            const totalCh = slot.checklist!.length;
+                            return (
+                              <div className="mt-2 flex items-center gap-2">
+                                <div className="h-1 flex-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
+                                  <div
+                                    className={`h-full rounded-full ${subj.bar}`}
+                                    style={{ width: `${Math.round((doneCh / totalCh) * 100)}%` }}
+                                  />
+                                </div>
+                                <span className="tabular-nums text-[10.5px] font-semibold opacity-80">
+                                  {doneCh}/{totalCh} checks
+                                </span>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="shrink-0 text-right tabular-nums">
@@ -2054,6 +2221,30 @@ export const TimetableView = memo(function TimetableView({
             <span>Open</span>
           </button>
         )}
+
+        {editingSlotId &&
+          !editingLinkedTaskId &&
+          !editingLinkedMissedId &&
+          category === 'self-study' &&
+          onConvertSlotToSeries && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = slots.find((s) => s.id === editingSlotId);
+                if (!target) return;
+                haptics.tap();
+                setSheetOpen(false);
+                onConvertSlotToSeries(target);
+              }}
+              className="ios-glass-control mt-2.5 flex min-h-[38px] w-full items-center justify-between rounded-full px-4 text-xs font-semibold text-blue-700 transition-transform duration-100 active:scale-[0.98] dark:text-cyan-200"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5" />
+                <span>Turn into Multi-Day Study Series</span>
+              </span>
+              <span>Convert →</span>
+            </button>
+          )}
 
         {editingLinkedMissedId && onOpenMissedPage && (
           <button
@@ -2367,9 +2558,172 @@ export const TimetableView = memo(function TimetableView({
               )}
               </div>
             )}
+
+            {/* Optional Checklist & Unit Prep for Classes */}
+            {!selectedPreset.isSchool && (
+              <div className="ios-glass-control rounded-[24px] p-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tick();
+                    setClassChecklistOpen((v) => !v);
+                  }}
+                  className="flex min-h-[32px] w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[#07142B] dark:text-white"
+                >
+                  <span>
+                    Class Prep / Checkboxes (Optional)
+                    {slotChecklist.length > 0 &&
+                      ` · ${slotChecklist.filter((c) => c.done).length}/${slotChecklist.length}`}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                      classChecklistOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {classChecklistOpen && (
+                  <div className="mt-3 space-y-2.5 border-t border-white/30 pt-3 dark:border-sky-300/15">
+                    {SYLLABUS_UNITS[selectedPreset.subject].length > 0 && (
+                      <div>
+                        <label className="block text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                          Select a Unit (Optional)
+                        </label>
+                        <select
+                          value={selfUnitId}
+                          onChange={(e) => setSelfUnitId(e.target.value)}
+                          className="ios-glass-control mt-1 min-h-[38px] w-full rounded-full px-3 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                        >
+                          <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                            No specific unit
+                          </option>
+                          {SYLLABUS_UNITS[selectedPreset.subject].map((u) => (
+                            <option
+                              key={u.id}
+                              value={u.id}
+                              className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                            >
+                              {u.code}: {u.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                          Prep Checkboxes (+{XP_VALUES.checklistSubItem} XP · +{CRYSTAL_VALUES.checklistSubItem}💎 each)
+                        </span>
+                        {slotChecklist.some((c) => c.done) && (
+                          <button
+                            type="button"
+                            onClick={handleResetSlotChecks}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Reset Checks</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex gap-1.5">
+                        <input
+                          type="text"
+                          value={slotChecklistDraft}
+                          onChange={(e) => setSlotChecklistDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddChecklistItem();
+                            }
+                          }}
+                          placeholder="e.g., Bring 2023 tute, revise notes..."
+                          className="ios-glass-control min-h-[38px] flex-1 rounded-full px-3 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddChecklistItem}
+                          disabled={!slotChecklistDraft.trim()}
+                          className="ios-glass-control min-h-[38px] rounded-full px-3 text-xs font-semibold disabled:opacity-40"
+                        >
+                          Add
+                        </button>
+                      </div>
+                      {slotChecklist.length > 0 && (
+                        <div className="mt-2 space-y-1.5">
+                          {slotChecklist.map((item) => (
+                            <div
+                              key={item.id}
+                              className="ios-glass-control flex items-center justify-between gap-2 rounded-full px-3 py-1.5 text-xs"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptics.tick();
+                                  setSlotChecklist((prev) =>
+                                    prev.map((c) =>
+                                      c.id === item.id ? { ...c, done: !c.done } : c,
+                                    ),
+                                  );
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              >
+                                <span
+                                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                    item.done
+                                      ? 'border-emerald-500 bg-emerald-500 text-white'
+                                      : 'border-blue-500/45 dark:border-cyan-300/45'
+                                  }`}
+                                >
+                                  {item.done && <Check className="h-3 w-3 stroke-[3]" />}
+                                </span>
+                                <span
+                                  className={`truncate ${
+                                    item.done ? 'line-through opacity-60' : ''
+                                  }`}
+                                >
+                                  {item.text}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSlotChecklist((prev) =>
+                                    prev.filter((c) => c.id !== item.id),
+                                  )
+                                }
+                                aria-label="Remove checkbox"
+                                className="text-orange-600 dark:text-orange-300"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="mt-4 space-y-3">
+            {!editingLinkedTaskId && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Slot Name
+                </label>
+                <input
+                  type="text"
+                  value={selfTitle}
+                  onChange={(e) => setSelfTitle(e.target.value)}
+                  placeholder="e.g., Wave Mechanics Questions, Unit 4 Flashcards..."
+                  className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                />
+              </div>
+            )}
+
             <div className="ios-glass-control relative grid grid-cols-4 gap-1 rounded-full p-1">
               {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
                 const meta = SUBJECT_META[subj];
@@ -2381,6 +2735,7 @@ export const TimetableView = memo(function TimetableView({
                     onClick={() => {
                       haptics.tick();
                       setSelfSubject(subj);
+                      setSelfUnitId('');
                     }}
                     className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
@@ -2393,11 +2748,326 @@ export const TimetableView = memo(function TimetableView({
                 );
               })}
             </div>
+
+            {!editingLinkedTaskId && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Task Type
+                </label>
+                <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                  {(
+                    [
+                      { id: 'general', label: 'General' },
+                      { id: 'unit-covering', label: 'Unit' },
+                      { id: 'homework', label: 'Homework' },
+                      { id: 'missed', label: 'Missed' },
+                    ] as { id: RegularSlotKind; label: string }[]
+                  ).map((opt) => {
+                    const active = selfTaskKind === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setSelfTaskKind(opt.id);
+                        }}
+                        className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? opt.id === 'homework'
+                              ? 'bg-amber-500 text-white shadow-sm'
+                              : opt.id === 'missed'
+                                ? 'bg-orange-500 text-white shadow-sm'
+                                : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                            : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {!editingLinkedTaskId && selfTaskKind === 'homework' && classOptions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  From Class (Optional)
+                </label>
+                <select
+                  value={selfSourceClassSlotId}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setSelfSourceClassSlotId(cid);
+                    const picked = classOptions.find((c) => c.id === cid);
+                    if (picked) {
+                      haptics.tick();
+                      setSelfSubject(picked.subject);
+                      setSelfUnitId('');
+                    }
+                  }}
+                  className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                >
+                  <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                    Any / General Homework
+                  </option>
+                  {classOptions.map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                    >
+                      {SUBJECT_META[c.subject].short} · {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {SYLLABUS_UNITS[selfSubject].length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Select a Unit (Optional)
+                </label>
+                <select
+                  value={selfUnitId}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelfUnitId(val);
+                    if (
+                      val &&
+                      (!selfTitle.trim() || selfTitle.startsWith('Self-Study · '))
+                    ) {
+                      const u = findSyllabusUnit(val);
+                      if (u) setSelfTitle(`${u.code}: ${u.title}`);
+                    }
+                  }}
+                  className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                >
+                  <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                    General / No Specific Unit
+                  </option>
+                  {SYLLABUS_UNITS[selfSubject].map((u) => (
+                    <option
+                      key={u.id}
+                      value={u.id}
+                      className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                    >
+                      {u.code}: {u.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Task Checkboxes Builder */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Task Checkboxes (Optional · +{XP_VALUES.checklistSubItem} XP each)
+                </label>
+                {slotChecklist.some((c) => c.done) && (
+                  <button
+                    type="button"
+                    onClick={handleResetSlotChecks}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 dark:text-cyan-300"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Reset Checks</span>
+                  </button>
+                )}
+              </div>
+              <div className="mt-1 flex gap-2">
+                <input
+                  type="text"
+                  value={slotChecklistDraft}
+                  onChange={(e) => setSlotChecklistDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddChecklistItem();
+                    }
+                  }}
+                  placeholder="e.g., Q10–Q20, essay paper, revise notes..."
+                  className="ios-glass-control min-h-[42px] flex-1 rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddChecklistItem}
+                  disabled={!slotChecklistDraft.trim()}
+                  className="ios-glass-control min-h-[42px] rounded-full px-4 text-xs font-semibold transition-transform duration-100 active:scale-95 disabled:opacity-40"
+                >
+                  Add
+                </button>
+              </div>
+              {slotChecklist.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {slotChecklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className="ios-glass-control flex items-center justify-between gap-2 rounded-full px-3.5 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setSlotChecklist((prev) =>
+                            prev.map((c) =>
+                              c.id === item.id ? { ...c, done: !c.done } : c,
+                            ),
+                          );
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            item.done
+                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                              : 'border-blue-500/45 dark:border-cyan-300/45'
+                          }`}
+                        >
+                          {item.done && <Check className="h-3 w-3 stroke-[3]" />}
+                        </span>
+                        <span className={`truncate ${item.done ? 'line-through opacity-60' : ''}`}>
+                          {item.text}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSlotChecklist((prev) => prev.filter((c) => c.id !== item.id))
+                        }
+                        aria-label="Remove checkbox item"
+                        className="ml-2 text-orange-600 dark:text-orange-300"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Priority & Deadline Accordion */}
+            {!editingLinkedTaskId && (
+              <div className="ios-glass-control rounded-[22px] p-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tick();
+                    setShowSlotMetaExtras((v) => !v);
+                  }}
+                  className="flex min-h-[28px] w-full items-center justify-between text-xs font-semibold text-[#07142B] dark:text-white"
+                >
+                  <span>
+                    Priority &amp; Deadline (Optional)
+                    {(selfDeadlineISO || selfImportance !== 'medium') &&
+                      ` · ${IMPORTANCE_META[selfImportance].short}${
+                        selfDeadlineISO ? ` · Due ${formatShortDateISO(selfDeadlineISO)}` : ''
+                      }`}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                      showSlotMetaExtras ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {showSlotMetaExtras && (
+                  <div className="mt-2.5 space-y-2.5 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
+                    <div>
+                      <label className="block text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                        Priority
+                      </label>
+                      <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                        {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
+                          <button
+                            key={imp}
+                            type="button"
+                            onClick={() => {
+                              haptics.tick();
+                              setSelfImportance(imp);
+                            }}
+                            className={`min-h-[30px] rounded-full text-[10.5px] font-semibold transition-colors ${
+                              selfImportance === imp
+                                ? IMPORTANCE_META[imp].activeClass
+                                : IMPORTANCE_META[imp].text
+                            }`}
+                          >
+                            {IMPORTANCE_META[imp].short}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <label className="text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                          Deadline
+                        </label>
+                        {selfDeadlineISO && (
+                          <button
+                            type="button"
+                            onClick={() => setSelfDeadlineISO('')}
+                            className="text-[10.5px] font-semibold text-orange-600 dark:text-orange-300"
+                          >
+                            No Deadline
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelfDeadlineISO('')}
+                          className={`min-h-[30px] rounded-full px-2.5 text-[10.5px] font-semibold ${
+                            !selfDeadlineISO
+                              ? 'bg-blue-600 text-white dark:bg-blue-500'
+                              : 'ios-glass-control'
+                          }`}
+                        >
+                          None
+                        </button>
+                        {[
+                          { label: 'Today', days: 0 },
+                          { label: 'Tomorrow', days: 1 },
+                          { label: '+3d', days: 3 },
+                        ].map((preset) => {
+                          const iso = addDaysISO(getTodayISO(), preset.days);
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => setSelfDeadlineISO(iso)}
+                              className={`min-h-[30px] rounded-full px-2.5 text-[10.5px] font-semibold ${
+                                selfDeadlineISO === iso
+                                  ? 'bg-blue-600 text-white dark:bg-blue-500'
+                                  : 'ios-glass-control'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="date"
+                          value={selfDeadlineISO}
+                          min={getTodayISO()}
+                          onChange={(e) => setSelfDeadlineISO(e.target.value)}
+                          className="ios-glass-control tabular-nums min-h-[30px] flex-1 rounded-full px-2.5 text-[11px] font-semibold focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <textarea
               rows={2}
               value={selfNote}
               onChange={(e) => setSelfNote(e.target.value)}
-              placeholder="What are you going to do? (questions, recap...)"
+              placeholder="Notes (optional — questions, pages, focus)..."
               className="ios-glass-control w-full rounded-[24px] px-4 py-3 text-sm text-[#07142B] placeholder:text-[#0B234A]/45 focus:outline-none dark:text-white dark:placeholder:text-sky-200/45"
             />
           </div>

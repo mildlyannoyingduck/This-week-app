@@ -357,7 +357,7 @@ export const PlannerView = memo(function PlannerView({
     return set;
   }, [slots, dailyLogs]);
 
-  // Aggregate per-unit invested minutes + active tasks/missed count across tasks & missed lessons
+  // Aggregate per-unit invested minutes + active tasks/missed/regular slots count across tasks, missed & standalone slots
   const unitStatsMap = useMemo(() => {
     const map: Record<
       string,
@@ -382,6 +382,38 @@ export const PlannerView = memo(function PlannerView({
       if (t.status === 'active') entry.activeTasks += 1;
     }
 
+    // Include standalone regular slots that select a Syllabus Unit (without double-counting series/missed slots)
+    const doneSlotLogDates = new Map<string, number>();
+    const partialSlotMins = new Map<string, number>();
+    for (const log of Object.values(dailyLogs)) {
+      for (const sid of log.completedSlotIds ?? []) {
+        doneSlotLogDates.set(sid, (doneSlotLogDates.get(sid) ?? 0) + 1);
+      }
+      for (const sid of log.incompleteSlotIds ?? []) {
+        if ((log.completedSlotIds ?? []).includes(sid)) continue;
+        const m = log.loggedMinutesBySlot?.[sid] ?? 0;
+        if (m > 0) partialSlotMins.set(sid, (partialSlotMins.get(sid) ?? 0) + m);
+      }
+    }
+
+    for (const s of slots) {
+      if (!s.unitId || s.linkedTaskId || s.linkedMissedId) continue;
+      const entry = ensure(s.unitId);
+      const dur = getDurationMinutes(s.startTime, s.endTime);
+      const doneCount = doneSlotLogDates.get(s.id) ?? 0;
+      const partial = partialSlotMins.get(s.id) ?? 0;
+      if (doneCount > 0) {
+        entry.investedMins += doneCount * dur + partial;
+      } else {
+        if (partial > 0) entry.investedMins += partial;
+        const dateISO = s.specificDateISO ?? dayToDateMap[s.day];
+        if (!dateISO || dateISO >= todayISO) {
+          entry.scheduledMins += dur;
+        }
+      }
+      if (doneCount === 0) entry.activeTasks += 1;
+    }
+
     for (const m of missedItems) {
       if (!m.unitId) continue;
       const entry = ensure(m.unitId);
@@ -389,7 +421,7 @@ export const PlannerView = memo(function PlannerView({
     }
 
     return map;
-  }, [sortedTasks, statsById, missedItems]);
+  }, [sortedTasks, statsById, slots, dailyLogs, dayToDateMap, todayISO, missedItems]);
 
   const totalInvestedMinutesAll = useMemo(
     () => Object.values(statsById).reduce((acc, st) => acc + st.loggedMinutes, 0),
