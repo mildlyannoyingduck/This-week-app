@@ -232,9 +232,11 @@ export function computeDatePureMinutes(
 ): DayPureMinutes {
   const dow = getDayOfWeek(parseISODateLocal(dateISO));
   const daySlots = slots.filter((s) =>
-    s.specificDateISO
-      ? s.specificDateISO === dateISO
-      : s.day === dow && isSlotActiveOnDate(s, resolver, dateISO),
+    s.isUnscheduled
+      ? false
+      : s.specificDateISO
+        ? s.specificDateISO === dateISO
+        : s.day === dow && isSlotActiveOnDate(s, resolver, dateISO),
   );
 
   const log = dailyLogs[dateISO];

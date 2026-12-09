@@ -1,5 +1,7 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Award,
   BookCheck,
   CalendarPlus,
@@ -8,24 +10,34 @@ import {
   ChevronUp,
   Clock,
   Flame,
+  Link2,
+  Lock,
   Plus,
   RotateCcw,
-  Settings2,
   Sparkles,
   Trash2,
+  Unlink,
   X,
   Zap,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  CLASS_SESSION_KINDS,
   IMPORTANCE_META,
+  SELF_STUDY_SESSION_KINDS,
+  SESSION_KIND_META,
   SUBJECT_META,
   SYLLABUS_UNITS,
   findSyllabusUnit,
+  formatSessionKindLabel,
+  isSchoolSlot,
+  resolveSlotSessionKind,
 } from '../data/previewData';
 import {
   MissedLessonItem,
+  SessionKind,
+  SlotCategory,
   StudyTask,
   SubjectId,
   TaskImportance,
@@ -39,11 +51,12 @@ import {
   computeSlotReward,
   computeTaskReward,
 } from '../utils/progressionEngine';
-import { formatDuration, formatTime12h } from '../utils/timeUtils';
+import { minutesToHHMM } from '../utils/schedulerEngine';
+import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
 import { SubjectCrystalIcon } from './CrystalIcons';
-import { LiquidAccordion, LiquidSegmentedControl } from './FluidControls';
+import { CrystalSheet, LiquidAccordion, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 
-export type LinkedSlotStatus = 'completed' | 'partial' | 'overdue' | 'upcoming';
+export type LinkedSlotStatus = 'completed' | 'partial' | 'overdue' | 'upcoming' | 'queued';
 
 export interface LinkedSlotTimelineEntry {
   slot: TimetableSlot;
@@ -67,6 +80,7 @@ export interface UnitPlanOverlayStats {
 interface UnitPlanOverlayProps {
   task: StudyTask | null;
   stats: UnitPlanOverlayStats | null;
+  allSlots?: TimetableSlot[];
   missedItems: MissedLessonItem[];
   todayISO: string;
   unitCoveredMap: Record<string, boolean>;
@@ -75,15 +89,22 @@ interface UnitPlanOverlayProps {
   onClose: () => void;
   onUpdateTask: (task: StudyTask) => void;
   onDeleteTask: (taskId: string) => void;
-  onSuggestSlot: (task: StudyTask, seriesDayIndex?: number) => void;
-  onManualSlot?: (task: StudyTask, seriesDayIndex?: number) => void;
-  onSuggestAllOpenDays?: (task: StudyTask, openDayIndices: number[]) => void;
+  onAddSlot?: (slot: TimetableSlot) => void;
+  onUpdateSlot?: (slot: TimetableSlot) => void;
+  onUnscheduleSlot?: (slotId: string) => void;
+  onLinkSlotToSeries?: (slotId: string, seriesId: string | null) => void;
+  onSuggestSlot: (task: StudyTask, seriesOrder?: number, targetSession?: TimetableSlot) => void;
+  onManualSlot?: (task: StudyTask, seriesOrder?: number, targetSession?: TimetableSlot) => void;
+  onSuggestAllOpenDays?: (task: StudyTask, openSessionOrders: number[]) => void;
   onToggleLinkedSlotComplete: (slot: TimetableSlot) => void;
   onOpenPartialModal: (slot: TimetableSlot, currentLoggedMins: number) => void;
   onDeleteLinkedSlot: (slotId: string) => void;
   onToggleUnitCovered: (unitId: string) => void;
   onOpenFocusRush?: () => void;
 }
+
+const SESSION_DURATION_QUICK = [30, 45, 60, 90, 120];
+const SPEED_OPTIONS: Array<1 | 1.25 | 1.5 | 2> = [1, 1.25, 1.5, 2];
 
 const SUBJECT_STAGE_THEME: Record<
   SubjectId,
@@ -106,7 +127,7 @@ const SUBJECT_STAGE_THEME: Record<
     ctaGrad: 'from-emerald-600 via-teal-600 to-cyan-500 shadow-emerald-600/30',
     accentText: 'text-emerald-700 dark:text-emerald-300',
     glowBorder: 'border-emerald-400/55 dark:border-emerald-400/40',
-    quote: 'One focused day at a time locks in lasting Biology mastery.',
+    quote: 'One focused session at a time locks in lasting Biology mastery.',
   },
   chemistry: {
     orbA: 'radial-gradient(circle, rgba(2,132,199,0.40) 0%, rgba(34,211,238,0.15) 52%, transparent 76%)',
@@ -116,7 +137,7 @@ const SUBJECT_STAGE_THEME: Record<
     ctaGrad: 'from-sky-600 via-cyan-600 to-teal-500 shadow-sky-600/30',
     accentText: 'text-sky-700 dark:text-cyan-300',
     glowBorder: 'border-sky-400/55 dark:border-cyan-400/40',
-    quote: 'Sharp daily reps turn tough equations into automatic marks.',
+    quote: 'Sharp sequential sessions turn tough equations into automatic marks.',
   },
   physics: {
     orbA: 'radial-gradient(circle, rgba(245,158,11,0.38) 0%, rgba(249,115,22,0.14) 52%, transparent 76%)',
@@ -126,7 +147,7 @@ const SUBJECT_STAGE_THEME: Record<
     ctaGrad: 'from-amber-500 via-orange-500 to-amber-600 shadow-amber-500/30',
     accentText: 'text-amber-700 dark:text-amber-300',
     glowBorder: 'border-amber-400/55 dark:border-amber-400/40',
-    quote: 'Solve first principles step by step—speed follows clarity.',
+    quote: 'Build momentum session by session—speed follows clarity.',
   },
   other: {
     orbA: 'radial-gradient(circle, rgba(139,92,246,0.38) 0%, rgba(168,85,247,0.14) 52%, transparent 76%)',
@@ -136,23 +157,24 @@ const SUBJECT_STAGE_THEME: Record<
     ctaGrad: 'from-violet-600 via-purple-600 to-fuchsia-500 shadow-violet-600/30',
     accentText: 'text-violet-700 dark:text-violet-300',
     glowBorder: 'border-violet-400/55 dark:border-violet-400/40',
-    quote: 'Every focused session sharpens momentum across your week.',
+    quote: 'Every connected session sharpens momentum across your week.',
   },
 };
 
 function getSeriesTypeLabel(task: StudyTask): string {
   if (task.kind === 'homework') {
-    return task.sourceClassTitle ? `Homework · ${task.sourceClassTitle}` : 'Homework';
+    return task.sourceClassTitle ? `Homework · ${task.sourceClassTitle}` : 'Homework Series';
   }
-  if (task.kind === 'missed') return 'Missed Work';
-  if (task.kind === 'paper-review') return 'Paper Review';
+  if (task.kind === 'missed') return 'Catch-Up Series';
+  if (task.kind === 'paper-review') return 'Paper Review Series';
   if (task.kind === 'revision-loop') return 'Recall Cadence';
-  return 'Unit Covering';
+  return 'Study Series';
 }
 
 export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   task,
   stats,
+  allSlots = [],
   missedItems,
   todayISO,
   unitCoveredMap,
@@ -161,6 +183,10 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   onClose,
   onUpdateTask,
   onDeleteTask,
+  onAddSlot,
+  onUpdateSlot,
+  onUnscheduleSlot,
+  onLinkSlotToSeries,
   onSuggestSlot,
   onManualSlot,
   onSuggestAllOpenDays,
@@ -170,20 +196,24 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   onToggleUnitCovered,
   onOpenFocusRush,
 }: UnitPlanOverlayProps) {
-  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(1);
-  const [dayTaskDraft, setDayTaskDraft] = useState('');
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [sessionCheckDrafts, setSessionCheckDrafts] = useState<Record<string, string>>({});
   const [generalDraft, setGeneralDraft] = useState('');
   const [lowerTab, setLowerTab] = useState<'notes' | 'settings'>('notes');
   const [flashSubId, setFlashSubId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
+  const [linkSearch, setLinkSearch] = useState('');
 
   const isOpen = Boolean(task && stats);
 
   useEffect(() => {
     setConfirmDelete(false);
-    setDayTaskDraft('');
+    setSessionCheckDrafts({});
     setGeneralDraft('');
     setLowerTab('notes');
+    setLinkPickerOpen(false);
+    setLinkSearch('');
   }, [task?.id]);
 
   useEffect(() => {
@@ -191,14 +221,17 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (linkPickerOpen) setLinkPickerOpen(false);
+        else onClose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prev;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, linkPickerOpen, onClose]);
 
   const computed = useMemo(() => {
     if (!task || !stats) return null;
@@ -210,71 +243,69 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     const deadlineLabel = formatDeadlineRelative(task.deadlineISO, todayISO);
     const unitCovered = unit ? Boolean(unitCoveredMap[unit.id]) : false;
 
-    const maxChecklistDay = task.checklist.reduce(
-      (max, c) => (c.dayIndex && c.dayIndex > max ? c.dayIndex : max),
-      0,
-    );
-    const maxSlotDay = stats.timeline.reduce(
-      (max, e) => (e.slot.seriesDayIndex && e.slot.seriesDayIndex > max ? e.slot.seriesDayIndex : max),
-      0,
-    );
-    const totalDays = Math.max(
-      1,
-      task.plannedDays ?? 1,
-      maxChecklistDay,
-      maxSlotDay,
-      stats.timeline.length,
-    );
-
-    // Map each Day 1..totalDays to its slot (explicit seriesDayIndex first, then chronological fallback)
-    const slotByDay = new Map<number, LinkedSlotTimelineEntry>();
-    const unmappedEntries: LinkedSlotTimelineEntry[] = [];
-    for (const entry of stats.timeline) {
-      const idx = entry.slot.seriesDayIndex;
-      if (idx && idx >= 1 && idx <= totalDays && !slotByDay.has(idx)) {
-        slotByDay.set(idx, entry);
-      } else {
-        unmappedEntries.push(entry);
-      }
-    }
-    let fallbackCursor = 1;
-    for (const entry of unmappedEntries) {
-      while (slotByDay.has(fallbackCursor) && fallbackCursor <= totalDays) {
-        fallbackCursor += 1;
-      }
-      if (fallbackCursor <= totalDays) {
-        slotByDay.set(fallbackCursor, entry);
-      }
+    const entryBySlotId = new Map<string, LinkedSlotTimelineEntry>();
+    for (const e of stats.timeline) {
+      entryBySlotId.set(e.slot.id, e);
     }
 
-    const days = Array.from({ length: totalDays }, (_, i) => {
-      const dayNumber = i + 1;
-      const entry = slotByDay.get(dayNumber) ?? null;
-      const dayItems = task.checklist.filter((c) => c.dayIndex === dayNumber);
-      const doneCount = dayItems.filter((c) => c.done).length;
-      const isDayDone =
-        entry?.status === 'completed' ||
-        (entry === null && dayItems.length > 0 && doneCount === dayItems.length);
+    const rawConnected = allSlots
+      .filter((s) => s.linkedTaskId === task.id)
+      .sort((a, b) => {
+        const oa = a.seriesOrder ?? a.seriesDayIndex ?? 999;
+        const ob = b.seriesOrder ?? b.seriesDayIndex ?? 999;
+        if (oa !== ob) return oa - ob;
+        return (a.specificDateISO ?? '9999-12-31').localeCompare(
+          b.specificDateISO ?? '9999-12-31',
+        );
+      });
+
+    // Fallback to stats.timeline if allSlots prop wasn't passed
+    const sessionSource =
+      rawConnected.length > 0 ? rawConnected : stats.timeline.map((t) => t.slot);
+
+    const sessions = sessionSource.map((slot, idx) => {
+      const orderNum = slot.seriesOrder ?? slot.seriesDayIndex ?? idx + 1;
+      const entry = entryBySlotId.get(slot.id) ?? null;
+      const items = slot.checklist ?? [];
+      const doneCount = items.filter((c) => c.done).length;
+      const isQueued = Boolean(slot.isUnscheduled);
+      const isDone = isQueued ? Boolean(slot.isCompleted) : entry?.status === 'completed';
+      const durationMins = Math.max(
+        15,
+        isQueued && slot.plannedDurationMins
+          ? slot.plannedDurationMins
+          : getDurationMinutes(slot.startTime, slot.endTime),
+      );
+      const sessionKind = resolveSlotSessionKind(slot);
       return {
-        dayNumber,
+        slot,
+        orderNum,
         entry,
-        items: dayItems,
+        items,
         doneCount,
-        isDayDone,
+        isQueued,
+        isDone,
+        durationMins,
+        sessionKind,
       };
     });
 
-    const unassignedChecklist = task.checklist.filter((c) => !c.dayIndex || c.dayIndex < 1);
+    const totalSessions = sessions.length;
+    const completedSessionsCount = sessions.filter((s) => s.isDone).length;
+    const unscheduledSessionOrders = sessions
+      .filter((s) => s.isQueued && !s.isDone)
+      .map((s) => s.orderNum);
 
-    const completedDaysCount = days.filter((d) => d.isDayDone).length;
-    const unscheduledDayIndices = days.filter((d) => !d.entry).map((d) => d.dayNumber);
-
-    const doneSub = task.checklist.filter((c) => c.done).length;
-    const totalSub = task.checklist.length;
+    const sessionDoneSub = sessions.reduce((acc, s) => acc + s.doneCount, 0);
+    const sessionTotalSub = sessions.reduce((acc, s) => acc + s.items.length, 0);
+    const backlogDone = task.checklist.filter((c) => c.done).length;
+    const backlogTotal = task.checklist.length;
+    const doneSub = sessionDoneSub + backlogDone;
+    const totalSub = sessionTotalSub + backlogTotal;
     const remainingSub = Math.max(0, totalSub - doneSub);
 
-    const totalWorkUnits = totalDays + totalSub;
-    const doneWorkUnits = completedDaysCount + doneSub;
+    const totalWorkUnits = totalSessions + totalSub;
+    const doneWorkUnits = completedSessionsCount + doneSub;
     const overallPct =
       task.status === 'completed'
         ? 100
@@ -284,16 +315,16 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
     let remainingSlotsXp = 0;
     let remainingSlotsCry = 0;
-    for (const entry of stats.timeline) {
-      if (entry.status !== 'completed') {
-        const r = computeSlotReward(entry.slot, missedItems);
+    for (const s of sessions) {
+      if (!s.isDone) {
+        const r = computeSlotReward(s.slot, missedItems);
         remainingSlotsXp += rushActive ? r.xp * 2 : r.xp;
         remainingSlotsCry += r.cry;
       }
     }
 
     const wrapReward = computeTaskReward(task, {
-      alreadySlotRewarded: alreadySlotRewarded || stats.timeline.length > 0,
+      alreadySlotRewarded: alreadySlotRewarded || completedSessionsCount > 0,
     });
     const wrapXp = task.status === 'active' ? (rushActive ? wrapReward.xp * 2 : wrapReward.xp) : 0;
     const wrapCry = task.status === 'active' ? wrapReward.cry : 0;
@@ -305,23 +336,23 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     const totalXpAvailable = remainingSlotsXp + wrapXp + checklistXpLeft + unitXpLeft;
     const totalCryAvailable = remainingSlotsCry + wrapCry + checklistCryLeft + unitCryLeft;
 
-    const defaultActiveDay =
-      days.find((d) => !d.isDayDone)?.dayNumber ??
-      days[0]?.dayNumber ??
-      1;
+    const upNextSession = sessions.find((s) => !s.isDone) ?? sessions[0] ?? null;
+    const firstQueuedSession = sessions.find((s) => s.isQueued && !s.isDone) ?? upNextSession;
 
     let momentumHook = stageTheme.quote;
     if (task.status === 'completed') {
       momentumHook = `Series completed cleanly · ${formatDuration(stats.loggedMinutes)} deep focus banked.`;
-    } else if (completedDaysCount === totalDays && totalDays > 0) {
-      momentumHook = `All ${totalDays} planned days checked off — wrap up the series to claim +${wrapXp} XP!`;
-    } else if (totalDays - completedDaysCount === 1) {
-      momentumHook = `Final day left in this series — lock it in to bank +${totalXpAvailable} XP!`;
-    } else if (overallPct >= 50) {
-      momentumHook = `Strong momentum (${overallPct}%) — keep stacking days for +${totalXpAvailable} XP.`;
-    } else if (unscheduledDayIndices.length > 0) {
-      momentumHook = `Tap any Day below to add specific tasks and drop it into a free slot.`;
+    } else if (totalSessions > 0 && completedSessionsCount === totalSessions) {
+      momentumHook = `All ${totalSessions} sessions checked off — wrap up the series to claim +${wrapXp} XP!`;
+    } else if (totalSessions > 0 && totalSessions - completedSessionsCount === 1) {
+      momentumHook = `Final session left (${upNextSession?.slot.title ?? 'Next'}) — lock it in to bank +${totalXpAvailable} XP!`;
+    } else if (upNextSession) {
+      momentumHook = `Up next: ${upNextSession.slot.title} (${formatSessionKindLabel(upNextSession.slot)})`;
     }
+
+    const linkableStandalone = allSlots.filter(
+      (s) => !s.linkedTaskId && !isSchoolSlot(s),
+    );
 
     return {
       subj,
@@ -330,23 +361,25 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
       imp,
       deadlineLabel,
       unitCovered,
-      totalDays,
-      days,
-      unassignedChecklist,
-      completedDaysCount,
-      unscheduledDayIndices,
+      sessions,
+      totalSessions,
+      completedSessionsCount,
+      unscheduledSessionOrders,
       doneSub,
       totalSub,
       overallPct,
       wrapXp,
       totalXpAvailable,
       totalCryAvailable,
-      defaultActiveDay,
+      upNextSession,
+      firstQueuedSession,
       momentumHook,
+      linkableStandalone,
     };
   }, [
     task,
     stats,
+    allSlots,
     missedItems,
     todayISO,
     unitCoveredMap,
@@ -354,22 +387,27 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     rushActive,
   ]);
 
-  // Keep selectedDayIdx aligned when switching between Series tasks
   useEffect(() => {
-    if (computed) {
-      setSelectedDayIdx(computed.defaultActiveDay);
+    if (computed?.upNextSession) {
+      setSelectedSessionId(computed.upNextSession.slot.id);
+    } else {
+      setSelectedSessionId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task?.id]);
 
   if (!task || !stats || !computed || typeof document === 'undefined') return null;
 
-  const activeDayIdx = Math.min(Math.max(1, selectedDayIdx), computed.totalDays);
-  const selectedDayObj = computed.days.find((d) => d.dayNumber === activeDayIdx) ?? computed.days[0];
-  const nextScheduleDayIdx =
-    selectedDayObj && !selectedDayObj.entry
-      ? selectedDayObj.dayNumber
-      : computed.unscheduledDayIndices[0] ?? activeDayIdx;
+  const activeSession =
+    computed.sessions.find((s) => s.slot.id === selectedSessionId) ??
+    computed.upNextSession ??
+    computed.sessions[0] ??
+    null;
+
+  const targetScheduleSession =
+    activeSession && activeSession.isQueued
+      ? activeSession
+      : computed.firstQueuedSession ?? activeSession;
 
   const ringRadius = 46;
   const ringCircumference = 2 * Math.PI * ringRadius;
@@ -379,23 +417,141 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   const cometX = 56 + ringRadius * Math.cos(cometAngleRad);
   const cometY = 56 + ringRadius * Math.sin(cometAngleRad);
 
-  const handleAddTaskForDay = (dayNum: number) => {
-    const clean = dayTaskDraft.trim();
-    if (!clean) return;
+  const handleAddSessionChecklistItem = (slot: TimetableSlot) => {
+    if (!onUpdateSlot) return;
+    const draft = (sessionCheckDrafts[slot.id] ?? '').trim();
+    if (!draft) return;
     haptics.tick();
-    onUpdateTask({
-      ...task,
+    const existing = slot.checklist ?? [];
+    onUpdateSlot({
+      ...slot,
       checklist: [
-        ...task.checklist,
+        ...existing,
         {
-          id: `chk-${Date.now()}-${dayNum}`,
-          text: clean,
+          id: `chk-${Date.now()}-${existing.length}`,
+          text: draft,
           done: false,
-          dayIndex: dayNum,
         },
       ],
     });
-    setDayTaskDraft('');
+    setSessionCheckDrafts((prev) => ({ ...prev, [slot.id]: '' }));
+  };
+
+  const handleToggleSessionChecklistItem = (
+    slot: TimetableSlot,
+    itemId: string,
+    currentlyDone: boolean,
+  ) => {
+    if (!onUpdateSlot) return;
+    haptics.tick();
+    if (!currentlyDone) {
+      setFlashSubId(itemId);
+      window.setTimeout(() => setFlashSubId(null), 700);
+    }
+    onUpdateSlot({
+      ...slot,
+      checklist: (slot.checklist ?? []).map((c) =>
+        c.id === itemId ? { ...c, done: !c.done } : c,
+      ),
+    });
+  };
+
+  const handleResetSessionChecks = (slot: TimetableSlot) => {
+    if (!onUpdateSlot) return;
+    const list = slot.checklist ?? [];
+    if (list.length === 0) return;
+    haptics.tap();
+    const base = Date.now();
+    onUpdateSlot({
+      ...slot,
+      checklist: list.map((c, idx) => ({
+        id: `chk-${base}-${idx}`,
+        text: c.text,
+        done: false,
+      })),
+    });
+  };
+
+  const handleChangeSessionKind = (slot: TimetableSlot, nextKind: SessionKind) => {
+    if (!onUpdateSlot) return;
+    haptics.tick();
+    const nextCategory: SlotCategory = SESSION_KIND_META[nextKind].category;
+    onUpdateSlot({
+      ...slot,
+      category: nextCategory,
+      sessionKind: nextKind,
+      playbackSpeed: nextKind === 'recording' ? (slot.playbackSpeed ?? 1.25) : undefined,
+    });
+  };
+
+  const handleChangeSessionDuration = (slot: TimetableSlot, mins: number) => {
+    if (!onUpdateSlot) return;
+    haptics.tick();
+    if (slot.isUnscheduled) {
+      onUpdateSlot({ ...slot, plannedDurationMins: mins });
+    } else {
+      const startM = toMinutes(slot.startTime);
+      const endM = Math.min(1440, startM + mins);
+      onUpdateSlot({
+        ...slot,
+        endTime: minutesToHHMM(endM),
+        plannedDurationMins: mins,
+      });
+    }
+  };
+
+  const handleAddNewSession = () => {
+    if (!onAddSlot) return;
+    haptics.tick();
+    const nextIdx = computed.totalSessions + 1;
+    const dur = Math.max(15, task.defaultSessionMins || 60);
+    const newId = `session-${task.id}-${Date.now()}`;
+    const newSession: TimetableSlot = {
+      id: newId,
+      day: 'Mon',
+      startTime: '18:00',
+      endTime: minutesToHHMM(Math.min(1440, toMinutes('18:00') + dur)),
+      category: 'self-study',
+      sessionKind: 'study',
+      subject: task.subject,
+      unitId: task.unitId,
+      title: `Session ${nextIdx}`,
+      subtitle: `${task.title} · ${nextIdx}`,
+      autoBlock: task.autoBlockDefault,
+      mode: 'online',
+      travelBeforeMins: 0,
+      travelAfterMins: 0,
+      linkedTaskId: task.id,
+      seriesDayIndex: nextIdx,
+      seriesOrder: nextIdx,
+      isUnscheduled: true,
+      plannedDurationMins: dur,
+      importance: task.importance,
+      deadlineISO: task.deadlineISO,
+    };
+    onAddSlot(newSession);
+    onUpdateTask({ ...task, plannedDays: nextIdx });
+    setSelectedSessionId(newId);
+  };
+
+  const handleMoveSessionOrder = (currentIndex: number, delta: -1 | 1) => {
+    if (!onUpdateSlot) return;
+    const swapIndex = currentIndex + delta;
+    if (swapIndex < 0 || swapIndex >= computed.sessions.length) return;
+    haptics.tick();
+    const a = computed.sessions[currentIndex].slot;
+    const b = computed.sessions[swapIndex].slot;
+    const orderA = currentIndex + 1;
+    const orderB = swapIndex + 1;
+    onUpdateSlot({ ...a, seriesOrder: orderB, seriesDayIndex: orderB });
+    onUpdateSlot({ ...b, seriesOrder: orderA, seriesDayIndex: orderA });
+  };
+
+  const handleRemoveSessionFromSeries = (slot: TimetableSlot) => {
+    haptics.tap();
+    onDeleteLinkedSlot(slot.id);
+    const nextCount = Math.max(0, computed.totalSessions - 1);
+    onUpdateTask({ ...task, plannedDays: Math.max(1, nextCount) });
   };
 
   const handleAddGeneralTask = () => {
@@ -416,7 +572,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     setGeneralDraft('');
   };
 
-  const handleToggleChecklistItem = (itemId: string, currentlyDone: boolean) => {
+  const handleToggleGeneralItem = (itemId: string, currentlyDone: boolean) => {
     haptics.tick();
     if (!currentlyDone) {
       setFlashSubId(itemId);
@@ -427,6 +583,16 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
       checklist: task.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)),
     });
   };
+
+  const filteredLinkable = computed.linkableStandalone.filter((s) => {
+    const q = linkSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.title.toLowerCase().includes(q) ||
+      SUBJECT_META[s.subject].name.toLowerCase().includes(q) ||
+      formatSessionKindLabel(s).toLowerCase().includes(q)
+    );
+  });
 
   return createPortal(
     <div
@@ -476,29 +642,31 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             )}
           </div>
 
-          {task.status === 'active' ? (
+          {task.status === 'active' && targetScheduleSession ? (
             <button
               type="button"
               onClick={() => {
                 haptics.tap();
-                onSuggestSlot(task, nextScheduleDayIdx);
+                onSuggestSlot(task, targetScheduleSession.orderNum, targetScheduleSession.slot);
               }}
               className={`tactile-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r px-3.5 text-xs font-bold text-white shadow-md whitespace-nowrap ${computed.stageTheme.ctaGrad}`}
             >
               <CalendarPlus className="h-3.5 w-3.5" />
-              <span>Day {nextScheduleDayIdx}</span>
+              <span>Schedule S{targetScheduleSession.orderNum}</span>
             </button>
-          ) : (
+          ) : task.status === 'completed' ? (
             <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
               <Check className="h-4 w-4 stroke-[2.75]" />
               <span>Completed</span>
             </span>
+          ) : (
+            <div className="w-16 shrink-0" />
           )}
         </div>
       </header>
 
       <div className="relative z-10 mx-auto max-w-4xl space-y-4 px-4 pb-32 pt-4 sm:px-6">
-        {/* 1. HERO SERIES CARD (Series Title as the Focal Anchor) */}
+        {/* 1. HERO SERIES CARD */}
         <section
           className={`ios-glass-hero ios-glass-prism-rim relative overflow-hidden rounded-[32px] border p-5 sm:p-6 ${computed.stageTheme.glowBorder}`}
         >
@@ -554,8 +722,8 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                   {computed.overallPct}%
                 </span>
                 <span className="tabular-nums text-[10px] font-semibold text-[#0B234A]/65 dark:text-sky-200/75">
-                  {computed.completedDaysCount}/{computed.totalDays}{' '}
-                  {computed.totalDays === 1 ? 'Day' : 'Days'}
+                  {computed.completedSessionsCount}/{computed.totalSessions}{' '}
+                  {computed.totalSessions === 1 ? 'Session' : 'Sessions'}
                 </span>
               </div>
             </div>
@@ -594,7 +762,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
               <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-[#0B234A]/78 dark:text-sky-100/80 sm:justify-start">
                 <Flame className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                <span>{computed.momentumHook}</span>
+                <span className="truncate">{computed.momentumHook}</span>
               </div>
 
               {/* Clean Tabular Summary Readout */}
@@ -612,7 +780,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[#0B234A]/60 dark:text-sky-200/70">Tasks </span>
+                  <span className="text-[#0B234A]/60 dark:text-sky-200/70">Checks </span>
                   <span className="tabular-nums font-bold text-[#07142B] dark:text-white">
                     {computed.doneSub}/{computed.totalSub}
                   </span>
@@ -634,93 +802,92 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             </div>
           </div>
 
-          {/* Interactive Day Chain Rail */}
-          <div className="mt-4 border-t border-white/35 pt-3.5 dark:border-sky-300/15">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-              <span>Series Days</span>
-              <span className="tabular-nums">
-                {computed.completedDaysCount} of {computed.totalDays} complete
-              </span>
-            </div>
+          {/* Interactive Connected Sessions Rail */}
+          {computed.sessions.length > 0 && (
+            <div className="mt-4 border-t border-white/35 pt-3.5 dark:border-sky-300/15">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                <span>Connected Sessions</span>
+                <span className="tabular-nums">
+                  {computed.completedSessionsCount} of {computed.totalSessions} complete
+                </span>
+              </div>
 
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {computed.days.map((d) => {
-                const isSelected = d.dayNumber === activeDayIdx;
-                const slotStatus = d.entry?.status;
-                const tone = d.isDayDone
-                  ? 'border-emerald-500/60 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200'
-                  : slotStatus === 'overdue'
-                    ? 'border-orange-500/60 bg-orange-500/15 text-orange-800 dark:text-orange-200'
-                    : d.entry
-                      ? 'border-sky-500/50 bg-sky-500/14 text-blue-800 dark:text-cyan-200'
-                      : 'border-white/45 bg-white/30 text-[#0B234A]/75 dark:border-sky-300/20 dark:bg-sky-950/35 dark:text-sky-200/80';
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {computed.sessions.map((s) => {
+                  const isSelected = activeSession?.slot.id === s.slot.id;
+                  const slotStatus = s.entry?.status;
+                  const tone = s.isDone
+                    ? 'border-emerald-500/60 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200'
+                    : slotStatus === 'overdue'
+                      ? 'border-orange-500/60 bg-orange-500/15 text-orange-800 dark:text-orange-200'
+                      : !s.isQueued
+                        ? 'border-sky-500/50 bg-sky-500/14 text-blue-800 dark:text-cyan-200'
+                        : 'border-white/45 bg-white/30 text-[#0B234A]/75 dark:border-sky-300/20 dark:bg-sky-950/35 dark:text-sky-200/80';
 
-                return (
-                  <button
-                    key={`rail-d${d.dayNumber}`}
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      setSelectedDayIdx(d.dayNumber);
-                    }}
-                    className={`tactile-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition-transform whitespace-nowrap ${tone} ${
-                      isSelected
-                        ? 'ring-2 ring-blue-500/75 dark:ring-cyan-300/80'
-                        : 'opacity-85 hover:opacity-100'
-                    }`}
-                  >
-                    {d.isDayDone && <Check className="h-3 w-3 stroke-[3]" />}
-                    <span>Day {d.dayNumber}</span>
-                    {d.items.length > 0 && (
-                      <span className="tabular-nums text-[10px] opacity-75">
-                        {d.doneCount}/{d.items.length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={`rail-${s.slot.id}`}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setSelectedSessionId(s.slot.id);
+                      }}
+                      className={`tactile-press inline-flex min-h-[36px] max-w-[190px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition-transform whitespace-nowrap ${tone} ${
+                        isSelected
+                          ? 'ring-2 ring-blue-500/75 dark:ring-cyan-300/80'
+                          : 'opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      {s.isDone && <Check className="h-3 w-3 shrink-0 stroke-[3]" />}
+                      <span className="tabular-nums shrink-0 opacity-75">S{s.orderNum}</span>
+                      <span className="truncate">{s.slot.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
-        {/* 2. CLICKABLE DAY CARDS (Click any day to add & track specific tasks for that day) */}
+        {/* 2. CONNECTED SESSIONS LIST */}
         <section className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div>
               <h2 className="text-sm font-bold tracking-tight text-[#07142B] dark:text-white">
-                Day-by-Day Plan ({computed.totalDays} {computed.totalDays === 1 ? 'Day' : 'Days'})
+                Sessions ({computed.totalSessions})
               </h2>
               <p className="text-[11px] text-[#0B234A]/68 dark:text-sky-200/75">
-                Tap any day card to add specific questions, papers, or revision tasks for that day
+                Name each session, pick Class or Self-Study mode, add checkboxes & schedule
               </p>
             </div>
 
             {task.status === 'active' &&
               onSuggestAllOpenDays &&
-              computed.unscheduledDayIndices.length > 1 && (
+              computed.unscheduledSessionOrders.length > 1 && (
                 <button
                   type="button"
                   onClick={() => {
                     haptics.tap();
-                    onSuggestAllOpenDays(task, computed.unscheduledDayIndices);
+                    onSuggestAllOpenDays(task, computed.unscheduledSessionOrders);
                   }}
                   className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Auto-Fit {computed.unscheduledDayIndices.length} Open Days</span>
+                  <span>Auto-Fit {computed.unscheduledSessionOrders.length} Queued</span>
                 </button>
               )}
           </div>
 
           <div className="space-y-2.5">
-            {computed.days.map((dayObj) => {
-              const isSelected = dayObj.dayNumber === activeDayIdx;
-              const entry = dayObj.entry;
-              const isDone = dayObj.isDayDone;
+            {computed.sessions.map((sObj, idx) => {
+              const { slot, orderNum, entry, items, doneCount, isQueued, isDone, durationMins, sessionKind } = sObj;
+              const isSelected = activeSession?.slot.id === slot.id;
               const isPartial = entry?.status === 'partial';
               const isOverdue = entry?.status === 'overdue';
-              const slotReward = entry ? computeSlotReward(entry.slot, missedItems) : null;
-              const xpPreview = slotReward ? (rushActive ? slotReward.xp * 2 : slotReward.xp) : 0;
+              const slotReward = computeSlotReward(slot, missedItems);
+              const xpPreview = rushActive ? slotReward.xp * 2 : slotReward.xp;
+              const kindMeta = SESSION_KIND_META[sessionKind];
+              const isClassCat = slot.category === 'class';
 
               const cardSurface = isDone
                 ? 'border-emerald-400/50 bg-emerald-500/10 dark:border-emerald-400/30 dark:bg-emerald-500/12'
@@ -730,21 +897,20 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
               return (
                 <div
-                  key={`day-card-${dayObj.dayNumber}`}
+                  key={`session-card-${slot.id}`}
                   className={`ios-glass rounded-[26px] border transition-colors ${cardSurface}`}
                 >
-                  {/* Clickable Day Card Header */}
+                  {/* Session Card Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5 p-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tick();
-                        setSelectedDayIdx(dayObj.dayNumber);
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <span
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-extrabold ${
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.success();
+                          onToggleLinkedSlotComplete(slot);
+                        }}
+                        aria-label={isDone ? `Unmark ${slot.title}` : `Complete ${slot.title}`}
+                        className={`tactile-press relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-extrabold transition-colors before:absolute before:-inset-1.5 before:content-[''] ${
                           isDone
                             ? 'border-emerald-500 bg-emerald-500 text-white'
                             : isOverdue
@@ -754,92 +920,76 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                                 : 'border-blue-500/35 bg-white/40 text-[#07142B] dark:border-sky-300/30 dark:bg-sky-950/40 dark:text-white'
                         }`}
                       >
-                        {isDone ? <Check className="h-4 w-4 stroke-[3]" /> : `D${dayObj.dayNumber}`}
-                      </span>
+                        {isDone ? <Check className="h-4 w-4 stroke-[3]" /> : `S${orderNum}`}
+                      </button>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-bold text-[#07142B] dark:text-white">
-                            {task.kind === 'revision-loop'
-                              ? `Pass ${dayObj.dayNumber} · ${
-                                  dayObj.dayNumber === 1
-                                    ? 'Fresh Spark'
-                                    : dayObj.dayNumber === 2
-                                      ? '24h Recall'
-                                      : dayObj.dayNumber === 3
-                                        ? 'Fade Guard'
-                                        : dayObj.dayNumber === 4
-                                          ? 'Pre-Class Lock'
-                                          : 'Recall'
-                                }`
-                              : `Day ${dayObj.dayNumber}`}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setSelectedSessionId(isSelected ? null : slot.id);
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p
+                          className={`truncate text-sm font-bold text-[#07142B] dark:text-white ${
+                            isDone ? 'line-through opacity-75' : ''
+                          }`}
+                        >
+                          {slot.title}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#0B234A]/72 dark:text-sky-200/75">
+                          <span className={`font-bold ${kindMeta.badgeText}`}>
+                            {formatSessionKindLabel(slot)}
                           </span>
-                          {entry ? (
-                            <span className="tabular-nums text-xs font-semibold text-blue-700 dark:text-cyan-300">
-                              {entry.slot.day} {formatShortDateISO(entry.dateISO)} ·{' '}
-                              {formatTime12h(entry.slot.startTime)} ({formatDuration(entry.durationMins)})
+                          <span className="opacity-35" aria-hidden="true">·</span>
+                          <span className="tabular-nums font-semibold">
+                            {formatDuration(durationMins)}
+                          </span>
+                          <span className="opacity-35" aria-hidden="true">·</span>
+                          {!isQueued && entry ? (
+                            <span
+                              className={`tabular-nums font-semibold ${
+                                isOverdue
+                                  ? 'text-orange-600 dark:text-orange-300'
+                                  : isDone
+                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                    : 'text-blue-700 dark:text-cyan-300'
+                              }`}
+                            >
+                              {entry.slot.day} {formatShortDateISO(entry.dateISO)}{' '}
+                              {formatTime12h(entry.slot.startTime)}
+                              {isPartial ? ` (${formatDuration(entry.loggedMins)})` : ''}
                             </span>
                           ) : (
-                            <span className="text-xs font-medium text-[#0B234A]/65 dark:text-sky-200/70">
-                              Unscheduled
+                            <span className="font-medium opacity-80">
+                              Queued (+{xpPreview} XP)
                             </span>
                           )}
-                          {dayObj.items.length > 0 && (
+                          {items.length > 0 && (
                             <>
                               <span className="opacity-35" aria-hidden="true">·</span>
-                              <span className="tabular-nums text-xs font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
-                                {dayObj.doneCount}/{dayObj.items.length} tasks
+                              <span className="tabular-nums font-semibold">
+                                {doneCount}/{items.length} checks
                               </span>
                             </>
                           )}
                         </div>
+                      </button>
+                    </div>
 
-                        <p className="mt-0.5 truncate text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
-                          {entry
-                            ? isDone
-                              ? `Completed (${formatDuration(entry.loggedMins)})`
-                              : isPartial
-                                ? `Partial (${formatDuration(entry.loggedMins)} logged)`
-                                : isOverdue
-                                  ? `Overdue · Finish or reschedule (+${xpPreview} XP)`
-                                  : entry.isUpNext
-                                    ? `Up Next · +${xpPreview} XP`
-                                    : `Scheduled · +${xpPreview} XP`
-                            : dayObj.items.length > 0
-                              ? dayObj.items.map((i) => i.text).join(' · ')
-                              : 'Tap to add tasks for this day & pick a time slot'}
-                        </p>
-                      </div>
-                    </button>
-
-                    {/* Day Slot Controls */}
+                    {/* Session Controls */}
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {entry ? (
+                      {!isQueued ? (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.success();
-                              onToggleLinkedSlotComplete(entry.slot);
-                            }}
-                            className={`tactile-press inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold whitespace-nowrap ${
-                              entry.status === 'completed'
-                                ? 'bg-emerald-500 text-white'
-                                : 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
-                            }`}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>{entry.status === 'completed' ? 'Done' : 'Complete'}</span>
-                          </button>
-
-                          {entry.status !== 'completed' && (
+                          {!isDone && (
                             <button
                               type="button"
                               onClick={() => {
                                 haptics.tap();
                                 onOpenPartialModal(
-                                  entry.slot,
-                                  entry.loggedMins || Math.round(entry.durationMins / 2),
+                                  slot,
+                                  entry?.loggedMins || Math.round(durationMins / 2),
                                 );
                               }}
                               title="Log partial minutes"
@@ -848,28 +998,30 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                               <RotateCcw className="h-3.5 w-3.5" />
                             </button>
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap();
-                              onDeleteLinkedSlot(entry.slot.id);
-                            }}
-                            title="Remove timetable slot"
-                            className="tactile-press inline-flex h-9 w-9 items-center justify-center rounded-full bg-sky-500/10 text-[#0B234A]/65 dark:text-sky-200/75"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {onUnscheduleSlot && !isDone && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                onUnscheduleSlot(slot.id);
+                              }}
+                              title="Unschedule (keep session & checkboxes in series)"
+                              className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap"
+                            >
+                              <span>Unschedule</span>
+                            </button>
+                          )}
                         </>
                       ) : (
-                        task.status === 'active' && (
+                        task.status === 'active' &&
+                        !isDone && (
                           <>
                             {onManualSlot && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   haptics.tap();
-                                  onManualSlot(task, dayObj.dayNumber);
+                                  onManualSlot(task, orderNum, slot);
                                 }}
                                 className="ios-glass-control tactile-press inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold whitespace-nowrap"
                               >
@@ -881,7 +1033,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                               type="button"
                               onClick={() => {
                                 haptics.tap();
-                                onSuggestSlot(task, dayObj.dayNumber);
+                                onSuggestSlot(task, orderNum, slot);
                               }}
                               className={`tactile-press inline-flex min-h-[38px] items-center gap-1 rounded-full bg-gradient-to-r px-3.5 text-xs font-semibold text-white shadow-sm whitespace-nowrap ${computed.stageTheme.ctaGrad}`}
                             >
@@ -896,10 +1048,10 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                         type="button"
                         onClick={() => {
                           haptics.tick();
-                          setSelectedDayIdx(dayObj.dayNumber);
+                          setSelectedSessionId(isSelected ? null : slot.id);
                         }}
-                        aria-label={`Open Day ${dayObj.dayNumber} tasks`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#0B234A]/60 dark:text-sky-200/70"
+                        aria-label={`Edit ${slot.title}`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[#0B234A]/65 dark:text-sky-200/75"
                       >
                         {isSelected ? (
                           <ChevronUp className="h-4 w-4" />
@@ -910,95 +1062,347 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                     </div>
                   </div>
 
-                  {/* Expanded Single-Day Specific Tasks Workspace (smooth LiquidAccordion glide) */}
+                  {/* Expanded Full Session Editor */}
                   <LiquidAccordion open={isSelected}>
-                    <div className="border-t border-white/35 px-4 pb-4 pt-3 dark:border-sky-300/15">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                        <span>Day {dayObj.dayNumber} Tasks</span>
-                        <span className="tabular-nums text-emerald-700 dark:text-emerald-300">
-                          +{XP_VALUES.checklistSubItem} XP per item
-                        </span>
-                      </div>
-
-                      {dayObj.items.length > 0 ? (
-                        <div className="mt-2 space-y-1.5">
-                          {dayObj.items.map((item) => (
-                            <div
-                              key={item.id}
-                              className="ios-glass-control relative flex items-center justify-between gap-2 overflow-hidden rounded-full px-3.5 py-1.5"
-                            >
-                              {flashSubId === item.id && (
-                                <span
-                                  aria-hidden="true"
-                                  className="animate-glint-pass pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-emerald-300/45 to-transparent"
-                                />
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleToggleChecklistItem(item.id, item.done)}
-                                className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2.5 text-left"
-                              >
-                                <span
-                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                                    item.done
-                                      ? 'animate-check-pop border-emerald-500 bg-emerald-500 text-white'
-                                      : 'border-sky-400/60'
-                                  }`}
-                                >
-                                  {item.done && <Check className="h-3 w-3 stroke-[2.75]" />}
-                                </span>
-                                <span
-                                  className={`truncate text-xs ${
-                                    item.done ? 'line-through opacity-55' : 'font-semibold'
-                                  }`}
-                                >
-                                  {item.text}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onUpdateTask({
-                                    ...task,
-                                    checklist: task.checklist.filter((c) => c.id !== item.id),
-                                  })
-                                }
-                                aria-label="Remove day task"
-                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#0B234A]/50 hover:text-amber-600 dark:text-sky-200/50"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-xs text-[#0B234A]/65 dark:text-sky-200/70">
-                          No specific tasks added for Day {dayObj.dayNumber} yet (e.g., question 10, essay paper, revise).
-                        </p>
-                      )}
-
-                      <div className="mt-2.5 flex gap-2">
+                    <div className="space-y-3 border-t border-white/35 px-4 pb-4 pt-3 dark:border-sky-300/15">
+                      {/* Session Name */}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                          Session Name (Displayed on Timetable & Today)
+                        </label>
                         <input
                           type="text"
-                          value={dayTaskDraft}
-                          onChange={(e) => setDayTaskDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && dayTaskDraft.trim()) {
-                              e.preventDefault();
-                              handleAddTaskForDay(dayObj.dayNumber);
-                            }
-                          }}
-                          placeholder={`Add task for Day ${dayObj.dayNumber} (e.g., question 10, essay paper)...`}
-                          className="ios-glass-control min-h-[42px] flex-1 rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                          value={slot.title}
+                          disabled={!onUpdateSlot}
+                          onChange={(e) =>
+                            onUpdateSlot?.({ ...slot, title: e.target.value })
+                          }
+                          placeholder="e.g., Lec 04 Recording, 2022 Essay Q1–Q4..."
+                          className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold focus:outline-none"
                         />
-                        <button
-                          type="button"
-                          onClick={() => handleAddTaskForDay(dayObj.dayNumber)}
-                          disabled={!dayTaskDraft.trim()}
-                          className="ios-glass-control tactile-press min-h-[42px] rounded-full px-4 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
-                        >
-                          + Add
-                        </button>
+                      </div>
+
+                      {/* Two-Tier Category Selector */}
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                            Main Mode
+                          </label>
+                          <div className="ios-glass-control mt-1 grid grid-cols-2 gap-1 rounded-full p-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleChangeSessionKind(
+                                  slot,
+                                  isClassCat ? sessionKind : 'live',
+                                )
+                              }
+                              className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                                isClassCat
+                                  ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                                  : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                              }`}
+                            >
+                              Class
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleChangeSessionKind(
+                                  slot,
+                                  !isClassCat ? sessionKind : 'study',
+                                )
+                              }
+                              className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                                !isClassCat
+                                  ? 'bg-emerald-600 text-white shadow-sm dark:bg-emerald-500'
+                                  : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                              }`}
+                            >
+                              Self-Study
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                            {isClassCat ? 'Class Format' : 'Study Focus'}
+                          </label>
+                          <div
+                            className={`ios-glass-control mt-1 grid gap-1 rounded-full p-1 ${
+                              isClassCat ? 'grid-cols-3' : 'grid-cols-2'
+                            }`}
+                          >
+                            {(isClassCat
+                              ? CLASS_SESSION_KINDS
+                              : SELF_STUDY_SESSION_KINDS
+                            ).map((k) => {
+                              const meta = SESSION_KIND_META[k];
+                              const active = sessionKind === k;
+                              return (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  onClick={() => handleChangeSessionKind(slot, k)}
+                                  className={`min-h-[34px] rounded-full px-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                    active
+                                      ? meta.pillActive
+                                      : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                                  }`}
+                                >
+                                  {k === 'live' ? 'Live' : meta.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Playback Speed for Recordings */}
+                      {sessionKind === 'recording' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                            Playback Speed
+                          </span>
+                          <div className="ios-glass-control grid grid-cols-4 gap-1 rounded-full p-1">
+                            {SPEED_OPTIONS.map((sp) => (
+                              <button
+                                key={sp}
+                                type="button"
+                                onClick={() => {
+                                  haptics.tick();
+                                  onUpdateSlot?.({ ...slot, playbackSpeed: sp });
+                                }}
+                                className={`tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors ${
+                                  (slot.playbackSpeed ?? 1) === sp
+                                    ? 'bg-sky-600 text-white shadow-sm dark:bg-cyan-500'
+                                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                                }`}
+                              >
+                                {sp}×
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Duration + Auto-Lock */}
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                            Duration
+                          </label>
+                          <div className="ios-glass-control mt-1 grid grid-cols-5 gap-1 rounded-full p-1">
+                            {SESSION_DURATION_QUICK.map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => handleChangeSessionDuration(slot, m)}
+                                className={`tabular-nums min-h-[32px] rounded-full text-[11px] font-semibold transition-colors ${
+                                  durationMins === m
+                                    ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                                    : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                                }`}
+                              >
+                                {formatDuration(m)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex items-end">
+                          <div className="ios-glass-control flex min-h-[42px] w-full items-center justify-between rounded-full px-3.5 text-xs font-medium">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Lock className="h-3.5 w-3.5 text-emerald-500" />
+                              <span>Auto-Lock Phone</span>
+                            </span>
+                            <LiquidSwitch
+                              checked={slot.autoBlock}
+                              onToggle={() =>
+                                onUpdateSlot?.({ ...slot, autoBlock: !slot.autoBlock })
+                              }
+                              ariaLabel="Toggle Auto-Lock Phone"
+                              activeColorClass="bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Session Checkboxes */}
+                      <div className="space-y-2 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                          <span>Session Checkboxes</span>
+                          <div className="flex items-center gap-2">
+                            {doneCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetSessionChecks(slot)}
+                                className="text-blue-700 hover:underline dark:text-cyan-300"
+                              >
+                                Reset Checks
+                              </button>
+                            )}
+                            <span className="tabular-nums text-emerald-700 dark:text-emerald-300">
+                              +{XP_VALUES.checklistSubItem} XP each
+                            </span>
+                          </div>
+                        </div>
+
+                        {items.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {items.map((item) => (
+                              <div
+                                key={item.id}
+                                className="ios-glass-control relative flex items-center justify-between gap-2 overflow-hidden rounded-full px-3.5 py-1.5"
+                              >
+                                {flashSubId === item.id && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="animate-glint-pass pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-emerald-300/45 to-transparent"
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleSessionChecklistItem(slot, item.id, item.done)
+                                  }
+                                  className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                                >
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                                      item.done
+                                        ? 'animate-check-pop border-emerald-500 bg-emerald-500 text-white'
+                                        : 'border-sky-400/60'
+                                    }`}
+                                  >
+                                    {item.done && <Check className="h-3 w-3 stroke-[2.75]" />}
+                                  </span>
+                                  <span
+                                    className={`truncate text-xs ${
+                                      item.done ? 'line-through opacity-55' : 'font-semibold'
+                                    }`}
+                                  >
+                                    {item.text}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSlot?.({
+                                      ...slot,
+                                      checklist: items.filter((c) => c.id !== item.id),
+                                    })
+                                  }
+                                  aria-label="Remove checkbox item"
+                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#0B234A]/50 hover:text-amber-600 dark:text-sky-200/50"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-[#0B234A]/65 dark:text-sky-200/70">
+                            No checkboxes in this session yet (e.g., Q1–Q10, summary notes, watch up to 1:15).
+                          </p>
+                        )}
+
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={sessionCheckDrafts[slot.id] ?? ''}
+                            onChange={(e) =>
+                              setSessionCheckDrafts((prev) => ({
+                                ...prev,
+                                [slot.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && (sessionCheckDrafts[slot.id] ?? '').trim()) {
+                                e.preventDefault();
+                                handleAddSessionChecklistItem(slot);
+                              }
+                            }}
+                            placeholder="Add checkbox inside this session..."
+                            className="ios-glass-control min-h-[42px] flex-1 rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddSessionChecklistItem(slot)}
+                            disabled={!(sessionCheckDrafts[slot.id] ?? '').trim()}
+                            className="ios-glass-control tactile-press min-h-[42px] rounded-full px-4 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Session Notes */}
+                      <div>
+                        <input
+                          type="text"
+                          value={slot.notes ?? ''}
+                          onChange={(e) =>
+                            onUpdateSlot?.({
+                              ...slot,
+                              notes: e.target.value || undefined,
+                            })
+                          }
+                          placeholder="Session notes (e.g., timestamps, tute pages, weak spots)..."
+                          className="ios-glass-control min-h-[40px] w-full rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                        />
+                      </div>
+
+                      {/* Reorder / Detach / Remove Controls */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-1.5">
+                          {computed.sessions.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveSessionOrder(idx, -1)}
+                                className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-35"
+                                title="Move session up"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === computed.sessions.length - 1}
+                                onClick={() => handleMoveSessionOrder(idx, 1)}
+                                className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-35"
+                                title="Move session down"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {onLinkSlotToSeries && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                onLinkSlotToSeries(slot.id, null);
+                              }}
+                              className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-[#0B234A]/80 dark:text-sky-200/85"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              <span>Detach</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSessionFromSeries(slot)}
+                            className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-orange-600 dark:text-orange-300"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </LiquidAccordion>
@@ -1007,22 +1411,35 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              haptics.tick();
-              const nextTotal = computed.totalDays + 1;
-              onUpdateTask({ ...task, plannedDays: nextTotal });
-              setSelectedDayIdx(nextTotal);
-            }}
-            className="ios-glass-control tactile-press flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-blue-700 dark:text-cyan-300"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Day {computed.totalDays + 1}</span>
-          </button>
+          {/* Add New Session / Link Existing Standalone Session */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {onAddSlot && (
+              <button
+                type="button"
+                onClick={handleAddNewSession}
+                className="ios-glass-control tactile-press flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-blue-700 dark:text-cyan-300"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Session {computed.totalSessions + 1}</span>
+              </button>
+            )}
+            {onLinkSlotToSeries && computed.linkableStandalone.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setLinkPickerOpen(true);
+                }}
+                className="ios-glass-control tactile-press flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-[#07142B] dark:text-sky-100"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>Link Existing Session ({computed.linkableStandalone.length})</span>
+              </button>
+            )}
+          </div>
         </section>
 
-        {/* 3. CLEAN SECONDARY SECTION (Notes & Unassigned | Series Settings) */}
+        {/* 3. SECONDARY SECTION (Notes & Backlog | Series Details) */}
         <section className="ios-glass rounded-[28px] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <LiquidSegmentedControl
@@ -1066,19 +1483,22 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
           {lowerTab === 'notes' ? (
             <div className="mt-3.5 space-y-3">
-              {computed.unassignedChecklist.length > 0 && (
+              {task.checklist.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    Unassigned Series Items (tap &rarr; Day {activeDayIdx} to move into selected day)
+                    Series Backlog Items
+                    {activeSession && onUpdateSlot
+                      ? ` (tap → S${activeSession.orderNum} to move into selected session)`
+                      : ''}
                   </p>
-                  {computed.unassignedChecklist.map((item) => (
+                  {task.checklist.map((item) => (
                     <div
                       key={item.id}
                       className="ios-glass-control flex items-center justify-between gap-2 rounded-full px-3.5 py-1.5"
                     >
                       <button
                         type="button"
-                        onClick={() => handleToggleChecklistItem(item.id, item.done)}
+                        onClick={() => handleToggleGeneralItem(item.id, item.done)}
                         className="flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 text-left"
                       >
                         <span
@@ -1100,21 +1520,29 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                       </button>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            haptics.tick();
-                            onUpdateTask({
-                              ...task,
-                              checklist: task.checklist.map((c) =>
-                                c.id === item.id ? { ...c, dayIndex: activeDayIdx } : c,
-                              ),
-                            });
-                          }}
-                          className="rounded-full bg-blue-500/15 px-2.5 py-1 text-[10.5px] font-bold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
-                        >
-                          &rarr; Day {activeDayIdx}
-                        </button>
+                        {activeSession && onUpdateSlot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tick();
+                              const targetSlot = activeSession.slot;
+                              onUpdateSlot({
+                                ...targetSlot,
+                                checklist: [
+                                  ...(targetSlot.checklist ?? []),
+                                  { id: item.id, text: item.text, done: item.done },
+                                ],
+                              });
+                              onUpdateTask({
+                                ...task,
+                                checklist: task.checklist.filter((c) => c.id !== item.id),
+                              });
+                            }}
+                            className="rounded-full bg-blue-500/15 px-2.5 py-1 text-[10.5px] font-bold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
+                          >
+                            &rarr; S{activeSession.orderNum}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1145,7 +1573,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                       handleAddGeneralTask();
                     }
                   }}
-                  placeholder="Add general backlog sub-topic (or assign directly inside a Day above)..."
+                  placeholder="Add series backlog sub-topic..."
                   className="ios-glass-control min-h-[42px] flex-1 rounded-full px-4 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
                 />
                 <button
@@ -1162,7 +1590,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                 rows={3}
                 value={task.notes}
                 onChange={(e) => onUpdateTask({ ...task, notes: e.target.value })}
-                placeholder="Series study notes, weak formulas, page numbers, or where you paused..."
+                placeholder="Series study notes, syllabus goals, or key references..."
                 className="ios-glass-control w-full rounded-[22px] px-4 py-3 text-xs focus:outline-none"
               />
             </div>
@@ -1183,14 +1611,14 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    Task Type
+                    Series Focus
                   </label>
                   <div className="ios-glass-control mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
                     {(
                       [
-                        { id: 'task', label: 'Unit' },
+                        { id: 'task', label: 'Unit / Topic' },
                         { id: 'homework', label: 'Homework' },
-                        { id: 'missed', label: 'Missed' },
+                        { id: 'missed', label: 'Catch-Up' },
                       ] as const
                     ).map((opt) => {
                       const active =
@@ -1298,7 +1726,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
                     Priority
@@ -1326,24 +1754,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    Planned Days
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={21}
-                    value={computed.totalDays}
-                    onChange={(e) => {
-                      const val = Math.max(1, Math.min(21, Math.round(Number(e.target.value) || 1)));
-                      onUpdateTask({ ...task, plannedDays: val });
-                    }}
-                    className="ios-glass-control tabular-nums mt-1 min-h-[40px] w-full rounded-full px-3 text-center text-xs font-bold focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-                    Mins / Day
+                    Default Mins / New Session
                   </label>
                   <input
                     type="number"
@@ -1362,6 +1773,84 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
           )}
         </section>
       </div>
+
+      {/* Link Existing Standalone Session Sheet */}
+      <CrystalSheet
+        open={linkPickerOpen}
+        onClose={() => setLinkPickerOpen(false)}
+        zIndexClass="z-[70]"
+        maxWidthClass="max-w-md"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold">Link Existing Session</h3>
+            <p className="text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+              Connect a standalone Class or Self-Study session into {task.title}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLinkPickerOpen(false)}
+            aria-label="Close link picker"
+            className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <input
+          type="text"
+          value={linkSearch}
+          onChange={(e) => setLinkSearch(e.target.value)}
+          placeholder="Search sessions..."
+          className="ios-glass-control mt-3 min-h-[42px] w-full rounded-full px-4 text-xs focus:outline-none"
+        />
+
+        <div className="mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+          {filteredLinkable.length === 0 ? (
+            <p className="py-6 text-center text-xs text-[#0B234A]/65 dark:text-sky-200/70">
+              No standalone sessions match.
+            </p>
+          ) : (
+            filteredLinkable.map((cand) => {
+              const sMeta = SUBJECT_META[cand.subject];
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  onClick={() => {
+                    haptics.success();
+                    onLinkSlotToSeries?.(cand.id, task.id);
+                    setLinkPickerOpen(false);
+                    setSelectedSessionId(cand.id);
+                  }}
+                  className="ios-glass-control tactile-press flex min-h-[48px] w-full items-center justify-between gap-2 rounded-[20px] px-3.5 py-2 text-left"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-[#07142B] dark:text-white">
+                      {cand.title}
+                    </p>
+                    <p className="truncate text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+                      <span className={`font-semibold ${sMeta.text}`}>{sMeta.short}</span>
+                      {' · '}
+                      {formatSessionKindLabel(cand)}
+                      {' · '}
+                      {cand.isUnscheduled
+                        ? `Queued (${formatDuration(cand.plannedDurationMins ?? 60)})`
+                        : cand.specificDateISO
+                          ? `${formatShortDateISO(cand.specificDateISO)} ${formatTime12h(cand.startTime)}`
+                          : `Weekly ${cand.day} ${formatTime12h(cand.startTime)}`}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-bold text-blue-700 dark:text-cyan-300">
+                    + Link
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </CrystalSheet>
 
       {/* Slim Floating Bottom Command Dock */}
       <div className="pointer-events-none fixed bottom-3 left-3 right-3 z-30">
@@ -1419,19 +1908,23 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             )}
           </button>
 
-          {task.status === 'active' && (
+          {task.status === 'active' && targetScheduleSession && (
             <div className="flex shrink-0 items-center gap-1.5">
               {onManualSlot && (
                 <button
                   type="button"
                   onClick={() => {
                     haptics.tap();
-                    onManualSlot(task, nextScheduleDayIdx);
+                    onManualSlot(
+                      task,
+                      targetScheduleSession.orderNum,
+                      targetScheduleSession.slot,
+                    );
                   }}
                   className="ios-glass-control tactile-press inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-bold text-[#07142B] whitespace-nowrap dark:text-white"
                 >
                   <Clock className="h-4 w-4" />
-                  <span className="hidden sm:inline">Manual D{nextScheduleDayIdx}</span>
+                  <span className="hidden sm:inline">Manual S{targetScheduleSession.orderNum}</span>
                   <span className="sm:hidden">Manual</span>
                 </button>
               )}
@@ -1439,12 +1932,16 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                 type="button"
                 onClick={() => {
                   haptics.tap();
-                  onSuggestSlot(task, nextScheduleDayIdx);
+                  onSuggestSlot(
+                    task,
+                    targetScheduleSession.orderNum,
+                    targetScheduleSession.slot,
+                  );
                 }}
                 className={`tactile-press inline-flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r px-4 text-xs font-bold text-white shadow-lg whitespace-nowrap ${computed.stageTheme.ctaGrad}`}
               >
                 <CalendarPlus className="h-4 w-4" />
-                <span>Auto D{nextScheduleDayIdx}</span>
+                <span>Auto S{targetScheduleSession.orderNum}</span>
               </button>
             </div>
           )}

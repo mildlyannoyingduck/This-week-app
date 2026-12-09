@@ -1,4 +1,4 @@
-import { buildCleanDefaultClassSlots } from '../data/previewData';
+import { buildCleanDefaultClassSlots, resolveSlotSessionKind } from '../data/previewData';
 import {
   AppearanceStudioConfig,
   DayCompletionLog,
@@ -8,6 +8,7 @@ import {
   MissedLessonItem,
   PaperEntry,
   ProgressionState,
+  SessionKind,
   StudyTask,
   TimetableSlot,
 } from '../types';
@@ -16,6 +17,7 @@ import {
   createDefaultProgressionState,
   DEFAULT_STUDIO_CONFIG,
 } from './progressionEngine';
+import { getDurationMinutes } from './timeUtils';
 
 const KEYS = {
   slots: 'thisweek_slots_v1',
@@ -38,6 +40,7 @@ const KEYS = {
   progression: 'thisweek_progression_v320',
   studio: 'thisweek_studio_v320',
   legacyRevCleanedV501: 'thisweek_legacy_rev_cleaned_v501',
+  unifiedSessionsV503: 'thisweek_unified_sessions_v503',
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -139,6 +142,205 @@ export function stripLegacyThreeDayRevisionData(
   };
 }
 
+function inferSeriesDefaultSessionKind(task: StudyTask): SessionKind {
+  if (task.kind === 'missed') return 'recording';
+  const low = task.title.toLowerCase();
+  if (low.includes('discussion') || low.includes('review')) return 'discussion';
+  if (low.includes('question') || low.includes('paper') || low.includes('mcq') || low.includes('essay')) {
+    return 'questions';
+  }
+  return 'study';
+}
+
+const RECALL_CADENCE_NAMES = [
+  'Fresh Spark',
+  '24h Recall',
+  'Fade Guard',
+  'Pre-Class Lock',
+];
+
+export function migrateUnifiedSessionsAndSeries(
+  rawSlots: TimetableSlot[],
+  rawTasks: StudyTask[],
+): {
+  slots: TimetableSlot[];
+  tasks: StudyTask[];
+  changed: boolean;
+} {
+  let changed = false;
+
+  // 1. Normalize every slot as a unified Session
+  const normalizedSlots: TimetableSlot[] = rawSlots.map((slot) => {
+    const inferredKind = resolveSlotSessionKind(slot);
+    const inferredDuration =
+      slot.plannedDurationMins ??
+      Math.max(15, getDurationMinutes(slot.startTime, slot.endTime) || 60);
+    if (
+      slot.sessionKind !== inferredKind ||
+      slot.plannedDurationMins !== inferredDuration
+    ) {
+      changed = true;
+      return {
+        ...slot,
+        sessionKind: slot.sessionKind ?? inferredKind,
+        plannedDurationMins: inferredDuration,
+      };
+    }
+    return slot;
+  });
+
+  const nextSlots = [...normalizedSlots];
+  const nextTasks: StudyTask[] = [];
+
+  for (const task of rawTasks) {
+    const linked = nextSlots
+      .filter((s) => s.linkedTaskId === task.id)
+      .sort((a, b) => {
+        const oa = a.seriesOrder ?? a.seriesDayIndex ?? 999;
+        const ob = b.seriesOrder ?? b.seriesDayIndex ?? 999;
+        if (oa !== ob) return oa - ob;
+        return (a.specificDateISO ?? '9999-12-31').localeCompare(
+          b.specificDateISO ?? '9999-12-31',
+        );
+      });
+
+    const maxChecklistDay = (task.checklist ?? []).reduce(
+      (max, c) => (c.dayIndex && c.dayIndex > max ? c.dayIndex : max),
+      0,
+    );
+    const maxSlotDay = linked.reduce(
+      (max, s) => Math.max(max, s.seriesOrder ?? s.seriesDayIndex ?? 0),
+      0,
+    );
+    const totalDays = Math.max(
+      1,
+      task.plannedDays ?? 1,
+      maxChecklistDay,
+      maxSlotDay,
+      linked.length,
+    );
+
+    const usedDayNums = new Set<number>();
+    linked.forEach((s, idx) => {
+      const targetOrder = s.seriesDayIndex ?? s.seriesOrder ?? idx + 1;
+      usedDayNums.add(targetOrder);
+      const slotIdx = nextSlots.findIndex((item) => item.id === s.id);
+      if (slotIdx < 0) return;
+
+      const dayChecklist = (task.checklist ?? []).filter(
+        (c) => c.dayIndex === targetOrder,
+      );
+      let mergedChecklist = nextSlots[slotIdx].checklist ?? [];
+      if (dayChecklist.length > 0) {
+        const existingIds = new Set(mergedChecklist.map((c) => c.id));
+        const toAppend = dayChecklist
+          .filter((c) => !existingIds.has(c.id))
+          .map(({ id, text, done }) => ({ id, text, done }));
+        if (toAppend.length > 0) {
+          mergedChecklist = [...mergedChecklist, ...toAppend];
+          changed = true;
+        }
+      }
+
+      if (
+        nextSlots[slotIdx].seriesOrder !== targetOrder ||
+        nextSlots[slotIdx].seriesDayIndex !== targetOrder ||
+        mergedChecklist !== nextSlots[slotIdx].checklist
+      ) {
+        changed = true;
+        nextSlots[slotIdx] = {
+          ...nextSlots[slotIdx],
+          seriesOrder: targetOrder,
+          seriesDayIndex: targetOrder,
+          checklist: mergedChecklist.length > 0 ? mergedChecklist : undefined,
+        };
+      }
+    });
+
+    // Materialize unscheduled Queued Sessions for any missing planned Day 1..totalDays
+    // (For revision-loop, only materialize if checklists had explicit dayIndex or task has linked slots)
+    const shouldMaterializeMissing =
+      task.status === 'active' || linked.length > 0 || maxChecklistDay > 0;
+    if (shouldMaterializeMissing && usedDayNums.size < totalDays) {
+      const defaultKind = inferSeriesDefaultSessionKind(task);
+      const defaultCat =
+        defaultKind === 'recording' || defaultKind === 'discussion' || defaultKind === 'live'
+          ? 'class'
+          : 'self-study';
+
+      for (let d = 1; d <= totalDays; d++) {
+        if (usedDayNums.has(d)) continue;
+        const dayChecklist = (task.checklist ?? [])
+          .filter((c) => c.dayIndex === d)
+          .map(({ id, text, done }) => ({ id, text, done }));
+
+        const defaultName =
+          task.kind === 'revision-loop'
+            ? `${RECALL_CADENCE_NAMES[d - 1] ?? `Recall ${d}`} · ${task.sourceClassTitle ?? task.title}`
+            : totalDays === 1
+              ? task.title
+              : `${task.title} · Session ${d}`;
+
+        const dur = Math.max(15, task.defaultSessionMins || 60);
+        const queuedSession: TimetableSlot = {
+          id: `session-${task.id}-d${d}`,
+          day: 'Mon',
+          startTime: '18:00',
+          endTime: '19:00',
+          category: defaultCat,
+          sessionKind: defaultKind,
+          subject: task.subject,
+          unitId: task.unitId,
+          title: defaultName,
+          subtitle: `Session ${d}/${totalDays}`,
+          autoBlock: task.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: task.id,
+          seriesDayIndex: d,
+          seriesOrder: d,
+          isUnscheduled: true,
+          plannedDurationMins: dur,
+          isCompleted: task.status === 'completed',
+          importance: task.importance,
+          deadlineISO: task.deadlineISO,
+          taskKind:
+            task.kind === 'homework'
+              ? 'homework'
+              : task.kind === 'missed'
+                ? 'missed'
+                : 'unit-covering',
+          sourceClassSlotId: task.sourceClassSlotId,
+          checklist: dayChecklist.length > 0 ? dayChecklist : undefined,
+        };
+        nextSlots.push(queuedSession);
+        usedDayNums.add(d);
+        changed = true;
+      }
+    }
+
+    // Keep only unassigned backlog items on task.checklist (dayIndex items now live on their Sessions)
+    const remainingBacklog = (task.checklist ?? []).filter((c) => !c.dayIndex);
+    if (remainingBacklog.length !== (task.checklist ?? []).length || task.plannedDays !== totalDays) {
+      changed = true;
+      nextTasks.push({
+        ...task,
+        plannedDays: totalDays,
+        checklist: remainingBacklog,
+      });
+    } else {
+      nextTasks.push(task);
+    }
+  }
+
+  return {
+    slots: nextSlots,
+    tasks: nextTasks,
+    changed,
+  };
+}
+
 function runLegacyRevisionMigrationOnce(): void {
   try {
     if (window.localStorage.getItem(KEYS.legacyRevCleanedV501)) return;
@@ -155,6 +357,23 @@ function runLegacyRevisionMigrationOnce(): void {
     }
   } catch {
     // Ignore storage migration errors
+  }
+}
+
+function runUnifiedSessionsMigrationOnce(): void {
+  try {
+    if (window.localStorage.getItem(KEYS.unifiedSessionsV503)) return;
+    window.localStorage.setItem(KEYS.unifiedSessionsV503, '1');
+    const storedSlots = safeRead<TimetableSlot[]>(KEYS.slots, []);
+    const storedTasks = safeRead<StudyTask[]>(KEYS.tasks, []);
+    if (storedSlots.length === 0 && storedTasks.length === 0) return;
+    const migrated = migrateUnifiedSessionsAndSeries(storedSlots, storedTasks);
+    if (migrated.changed) {
+      safeWrite(KEYS.slots, migrated.slots);
+      safeWrite(KEYS.tasks, migrated.tasks);
+    }
+  } catch {
+    // Ignore unified migration errors
   }
 }
 
@@ -212,6 +431,7 @@ export function loadSlots(): TimetableSlot[] {
       return updated;
     }
     runLegacyRevisionMigrationOnce();
+    runUnifiedSessionsMigrationOnce();
     return safeRead<TimetableSlot[]>(KEYS.slots, []);
   } catch {
     // Fallback below
@@ -293,6 +513,8 @@ export function saveDailyLogs(logs: Record<string, DayCompletionLog>): void {
 }
 
 export function loadTasks(): StudyTask[] {
+  runLegacyRevisionMigrationOnce();
+  runUnifiedSessionsMigrationOnce();
   return safeRead<StudyTask[]>(KEYS.tasks, []);
 }
 
@@ -472,6 +694,7 @@ export function parseVaultBundleWithReport(rawJson: string): ParsedVaultReport |
     }
     const rawTasks = Array.isArray(d.tasks) ? d.tasks : [];
     const cleanedRevision = stripLegacyThreeDayRevisionData(d.slots, rawTasks);
+    const unified = migrateUnifiedSessionsAndSeries(cleanedRevision.slots, cleanedRevision.tasks);
     const defProg = createDefaultProgressionState();
     const bundle: ThisWeekBackupBundle = {
       app: 'ThisWeek',
@@ -481,13 +704,13 @@ export function parseVaultBundleWithReport(rawJson: string): ParsedVaultReport |
           ? parsed.exportedAtISO
           : new Date().toISOString(),
       data: {
-        slots: cleanedRevision.slots,
+        slots: unified.slots,
         fridayAnchor: CANONICAL_FRIDAY_ANCHOR,
         fridayOverrides:
           d.fridayOverrides && typeof d.fridayOverrides === 'object' ? d.fridayOverrides : {},
         papers: Array.isArray(d.papers) ? d.papers : [],
         dailyLogs: d.dailyLogs && typeof d.dailyLogs === 'object' ? d.dailyLogs : {},
-        tasks: cleanedRevision.tasks,
+        tasks: unified.tasks,
         missedItems: Array.isArray(d.missedItems) ? d.missedItems : [],
         unitCoveredMap:
           d.unitCoveredMap && typeof d.unitCoveredMap === 'object' ? d.unitCoveredMap : {},

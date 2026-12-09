@@ -15,6 +15,8 @@ import {
   Gem,
   HeartHandshake,
   History,
+  Inbox,
+  Layers,
   ListChecks,
   Lock,
   PlaySquare,
@@ -37,12 +39,16 @@ import {
   useState,
 } from 'react';
 import {
+  CLASS_SESSION_KINDS,
   findSyllabusUnit,
+  formatSessionKindLabel,
   getSlotCheckStyle,
   getSlotGlassClass,
   getSlotVisualMeta,
   isSchoolSlot,
   SCHOOL_VISUAL_META,
+  SELF_STUDY_SESSION_KINDS,
+  SESSION_KIND_META,
   SUBJECT_GLASS_CARD,
   SUBJECT_META,
   SUGGEST_SESSION_CHIPS,
@@ -59,7 +65,9 @@ import {
   PaperEntry,
   ProgressionState,
   RegularSlotKind,
+  SessionKind,
   SlotCategory,
+  SlotSuggestion,
   StudyChecklistItem,
   StudyTask,
   SubjectId,
@@ -87,7 +95,6 @@ import {
   computeMissedItemReward,
   computeSlotReward,
   computeTaskReward,
-  CRYSTAL_VALUES,
   isAbilityActive,
   isFocusRushActive,
   resolveEffectiveStudio,
@@ -98,6 +105,7 @@ import {
   FridayWeekResolver,
   getActiveSlotsForWeek,
   isSlotActiveOnDate,
+  minutesToHHMM,
   SuggestedWeeklyTaskPlan,
   suggestLeastSelfStudyFocus,
 } from '../utils/schedulerEngine';
@@ -120,6 +128,7 @@ import { CrystalHourglassIcon, CrystalWandIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
+import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 
 interface DayViewProps {
   todayISO?: string;
@@ -137,12 +146,21 @@ interface DayViewProps {
   pendingMissedCount?: number;
   unreviewedPapersCount?: number;
   onToggleSlotComplete: (dateISO: string, slotId: string) => void;
+  onToggleQueuedSessionComplete?: (slotId: string) => void;
   onMarkSlotIncomplete: (dateISO: string, slotId: string, partialMinutes: number) => void;
   onUpdateSlot?: (updated: TimetableSlot) => void;
   onDeleteSlot?: (slotId: string) => void;
+  onUnscheduleSlot?: (slotId: string) => void;
+  onLinkSlotToSeries?: (slotId: string, seriesId: string | null) => void;
   onToggleTaskComplete?: (taskId: string) => void;
   onUpdateTask?: (updated: StudyTask) => void;
   onConvertSlotToSeries?: (slot: TimetableSlot) => void;
+  onRequestSlotPicker?: (
+    payload: SmartSlotPickerPayload,
+    onConfirm: (suggestion: SlotSuggestion) => void,
+    onConfirmBatch?: (suggestions: SlotSuggestion[]) => void,
+  ) => void;
+  onScheduleStandaloneSlot?: (session: TimetableSlot, sug: SlotSuggestion) => void;
   onToggleMissedCovered?: (missedId: string) => void;
   onQuickAddSlot?: (slot: TimetableSlot) => void;
   onQuickAddTask?: (task: StudyTask) => void;
@@ -180,7 +198,7 @@ const SUBJECT_CHECK_STYLE: Record<SubjectId, { checked: string; unchecked: strin
   },
 };
 
-type QuickAddKind = 'task' | 'slot' | 'missed';
+type QuickAddKind = 'session' | 'task' | 'missed';
 
 function getTimeGreeting(date: Date): string {
   const hour = date.getHours();
@@ -236,7 +254,11 @@ function computeDayTelemetry(
 ): DayTelemetryResult {
   const dow = getDayOfWeek(parseISODateLocal(dateISO));
   const daySlots = slots.filter((s) =>
-    s.specificDateISO ? s.specificDateISO === dateISO : s.day === dow && isSlotActiveOnDate(s, resolver, dateISO),
+    s.isUnscheduled
+      ? false
+      : s.specificDateISO
+        ? s.specificDateISO === dateISO
+        : s.day === dow && isSlotActiveOnDate(s, resolver, dateISO),
   );
 
   const log = dailyLogs[dateISO];
@@ -362,12 +384,17 @@ export const DayView = memo(function DayView({
   pendingMissedCount = 0,
   unreviewedPapersCount = 0,
   onToggleSlotComplete,
+  onToggleQueuedSessionComplete,
   onMarkSlotIncomplete,
   onUpdateSlot,
   onDeleteSlot,
+  onUnscheduleSlot,
+  onLinkSlotToSeries,
   onToggleTaskComplete,
   onUpdateTask,
   onConvertSlotToSeries,
+  onRequestSlotPicker,
+  onScheduleStandaloneSlot,
   onToggleMissedCovered,
   onQuickAddSlot,
   onQuickAddTask,
@@ -421,7 +448,7 @@ export const DayView = memo(function DayView({
   const [partialModalSlot, setPartialModalSlot] = useState<TimetableSlot | null>(null);
   const [partialMinsInput, setPartialMinsInput] = useState<number>(30);
 
-  // Regular Slot & Task Checklists (Inline Expand + Pop-up Sheet)
+  // Unified Session & Task Checklists (Inline Expand + Pop-up Sheet)
   const [expandedSlotIds, setExpandedSlotIds] = useState<Record<string, boolean>>({});
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
   const [inlineCheckDraft, setInlineCheckDraft] = useState<Record<string, string>>({});
@@ -429,7 +456,7 @@ export const DayView = memo(function DayView({
 
   // Quick-Add Modal State
   const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickKind, setQuickKind] = useState<QuickAddKind>('task');
+  const [quickKind, setQuickKind] = useState<QuickAddKind>('session');
   const [qaSubject, setQaSubject] = useState<SubjectId>('biology');
   const [qaUnitId, setQaUnitId] = useState('');
   const [qaTitle, setQaTitle] = useState('');
@@ -439,6 +466,9 @@ export const DayView = memo(function DayView({
   const [qaMissedCat, setQaMissedCat] = useState<MissedCategory>('recording');
   const [qaSlotDate, setQaSlotDate] = useState(todayISO);
   const [qaSlotCat, setQaSlotCat] = useState<SlotCategory>('self-study');
+  const [qaSessionKind, setQaSessionKind] = useState<SessionKind>('study');
+  const [qaPlaybackSpeed, setQaPlaybackSpeed] = useState<1 | 1.25 | 1.5 | 2>(1.5);
+  const [qaEstSlotMins, setQaEstSlotMins] = useState(60);
   const [qaSlotKind, setQaSlotKind] = useState<RegularSlotKind>('general');
   const [qaIsSchool, setQaIsSchool] = useState(false);
   const [qaStart, setQaStart] = useState('18:00');
@@ -759,6 +789,11 @@ export const DayView = memo(function DayView({
     [todaySlots, todayCompletedIds],
   );
 
+  const standaloneQueuedSessions = useMemo(
+    () => slots.filter((s) => s.isUnscheduled && !s.linkedTaskId && !s.isCompleted),
+    [slots],
+  );
+
   const scheduledTaskIds = useMemo(() => {
     const ids = new Set<string>();
     for (const s of slots) {
@@ -833,8 +868,11 @@ export const DayView = memo(function DayView({
 
     for (const s of slots) {
       if (!s.deadlineISO || s.linkedTaskId || s.linkedMissedId) continue;
+      if (s.isUnscheduled && s.isCompleted) continue;
       const targetDate = s.specificDateISO ?? todayISO;
-      const doneOnDate = (dailyLogs[targetDate]?.completedSlotIds ?? []).includes(s.id);
+      const doneOnDate = s.isUnscheduled
+        ? Boolean(s.isCompleted)
+        : (dailyLogs[targetDate]?.completedSlotIds ?? []).includes(s.id);
       if (doneOnDate) continue;
       const diff = diffDaysISO(todayISO, s.deadlineISO);
       const unitObj = findSyllabusUnit(s.unitId);
@@ -847,8 +885,8 @@ export const DayView = memo(function DayView({
         relativeLabel: formatDeadlineRelative(s.deadlineISO, todayISO) ?? s.deadlineISO,
         isOverdue: diff < 0,
         isDueToday: diff === 0,
-        badgeLabel: unitObj ? `${unitObj.code} · Slot` : 'Study Slot',
-        slotDateISO: targetDate,
+        badgeLabel: unitObj ? `${unitObj.code} · ${formatSessionKindLabel(s)}` : formatSessionKindLabel(s),
+        slotDateISO: s.isUnscheduled ? undefined : targetDate,
       });
     }
 
@@ -1252,10 +1290,14 @@ export const DayView = memo(function DayView({
     setPartialModalSlot(slot);
   };
 
-  const openQuickAdd = (preferredKind: QuickAddKind = 'task') => {
+  const openQuickAdd = (preferredKind: QuickAddKind = 'session') => {
     haptics.tap();
     setQuickKind(preferredKind);
     setQaIsSchool(false);
+    setQaSlotCat('self-study');
+    setQaSessionKind('study');
+    setQaPlaybackSpeed(1.5);
+    setQaEstSlotMins(60);
     setQaUnitId('');
     setQaSlotKind('general');
     setQaTitle('');
@@ -1361,8 +1403,8 @@ export const DayView = memo(function DayView({
 
   const qaInvalidRange = getDurationMinutes(qaStart, qaEnd) <= 0;
 
-  const handleSubmitQuickAdd = () => {
-    const isSchoolQuick = quickKind === 'slot' && qaSlotCat === 'class' && qaIsSchool;
+  const handleSubmitQuickAdd = (sessionAction: 'schedule' | 'queue' | 'auto' = 'schedule') => {
+    const isSchoolQuick = quickKind === 'session' && qaSlotCat === 'class' && qaIsSchool;
     const unitObj = !isSchoolQuick ? findSyllabusUnit(qaUnitId) : undefined;
     const effectiveTitle =
       qaTitle.trim() ||
@@ -1407,45 +1449,86 @@ export const DayView = memo(function DayView({
         autoBlockDefault: true,
         createdAtISO: todayISO,
       });
-    } else if (quickKind === 'slot' && onQuickAddSlot && !qaInvalidRange) {
-      const targetDate = qaSlotDate || todayISO;
-      const dow = getDayOfWeek(parseISODateLocal(targetDate));
-      const kindSubtitle =
-        qaSlotKind === 'homework'
-          ? 'Homework'
-          : qaSlotKind === 'unit-covering'
-            ? unitObj
-              ? `${unitObj.code} · ${unitObj.title}`
-              : 'Unit Covering'
-            : qaSlotKind === 'missed'
-              ? 'Missed Catch-Up'
-              : unitObj
-                ? `${unitObj.code} · ${unitObj.title}`
-                : 'Focused revision block';
-      onQuickAddSlot({
+    } else if (quickKind === 'session' && onQuickAddSlot) {
+      const effectiveCategory: SlotCategory = isSchoolQuick
+        ? 'class'
+        : SESSION_KIND_META[qaSessionKind].category;
+      const effectiveKind: SessionKind = isSchoolQuick ? 'live' : qaSessionKind;
+      const baseSession: TimetableSlot = {
         id: `slot-qa-${Date.now()}`,
-        day: dow,
-        specificDateISO: targetDate,
+        day: 'Mon',
         startTime: qaStart,
         endTime: qaEnd,
-        category: qaSlotCat,
+        category: effectiveCategory,
+        sessionKind: effectiveKind,
+        playbackSpeed: !isSchoolQuick && effectiveKind === 'recording' ? qaPlaybackSpeed : undefined,
         subject: isSchoolQuick ? 'biology' : qaSubject,
         classPresetId: isSchoolQuick ? 'school-day' : undefined,
         isSchool: isSchoolQuick ? true : undefined,
         unitId: !isSchoolQuick && qaUnitId ? qaUnitId : undefined,
-        taskKind: qaSlotCat === 'self-study' ? qaSlotKind : undefined,
+        taskKind: effectiveCategory === 'self-study' ? qaSlotKind : undefined,
         checklist: !isSchoolQuick && qaChecklist.length > 0 ? qaChecklist : undefined,
         title: effectiveTitle,
         subtitle: isSchoolQuick
           ? 'School · Unlocked (+12 XP)'
-          : qaSlotCat === 'class'
-            ? 'One-off class'
-            : kindSubtitle,
+          : formatSessionKindLabel({
+              title: effectiveTitle,
+              subtitle: '',
+              category: effectiveCategory,
+              sessionKind: effectiveKind,
+              playbackSpeed: qaPlaybackSpeed,
+            }),
         autoBlock: isSchoolQuick ? false : qaAutoBlock,
         mode: isSchoolQuick ? 'physical' : 'online',
         travelBeforeMins: 0,
         travelAfterMins: 0,
-      });
+      };
+
+      if (sessionAction === 'queue' && !isSchoolQuick) {
+        onQuickAddSlot({
+          ...baseSession,
+          isUnscheduled: true,
+          plannedDurationMins: qaEstSlotMins,
+          startTime: '18:00',
+          endTime: minutesToHHMM(Math.min(1425, 18 * 60 + qaEstSlotMins)),
+        });
+      } else if (sessionAction === 'auto' && !isSchoolQuick && onRequestSlotPicker) {
+        setQuickAddOpen(false);
+        onRequestSlotPicker(
+          {
+            title: effectiveTitle,
+            subject: baseSession.subject,
+            durationMins: qaEstSlotMins,
+            autoBlockDefault: baseSession.autoBlock,
+            badgeLabel: `${SUBJECT_META[baseSession.subject].name} · ${formatSessionKindLabel(baseSession)}`,
+            initialMode: 'auto',
+          },
+          (sug) => {
+            onQuickAddSlot({
+              ...baseSession,
+              isUnscheduled: false,
+              day: sug.day,
+              specificDateISO: sug.dateISO ?? todayISO,
+              startTime: sug.startTime,
+              endTime: sug.endTime,
+              autoBlock: sug.autoBlock,
+              plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
+            });
+          },
+        );
+        return;
+      } else {
+        if (qaInvalidRange) return;
+        const targetDate = qaSlotDate || todayISO;
+        const dow = getDayOfWeek(parseISODateLocal(targetDate));
+        onQuickAddSlot({
+          ...baseSession,
+          isUnscheduled: false,
+          day: dow,
+          specificDateISO: targetDate,
+          plannedDurationMins: getDurationMinutes(qaStart, qaEnd),
+        });
+      }
     }
 
     setQuickAddOpen(false);
@@ -1517,7 +1600,7 @@ export const DayView = memo(function DayView({
           )}
           <button
             type="button"
-            onClick={() => openQuickAdd('task')}
+            onClick={() => openQuickAdd('session')}
             className="studio-accent-bg tactile-press inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white whitespace-nowrap shadow-md"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -2330,9 +2413,9 @@ export const DayView = memo(function DayView({
           {deckMode === 'today' ? (
             <div>
               <div className="space-y-2">
-                {todayAllCount === 0 ? (
+                {todayAllCount === 0 && standaloneQueuedSessions.length === 0 ? (
                   <div className="ios-glass-control rounded-[22px] px-4 py-6 text-center text-xs text-[#0B234A]/72 dark:text-sky-200/75">
-                    No blocks or tasks scheduled for today yet. Tap Quick Add above to queue a session.
+                    No sessions scheduled for today yet. Tap Quick Add above to queue or schedule a session.
                   </div>
                 ) : (
                   <>
@@ -2341,19 +2424,20 @@ export const DayView = memo(function DayView({
                       const isInc = todayIncompleteIds.includes(slot.id);
                       const meta = getSlotVisualMeta(slot);
                       const checkCls = getSlotCheckStyle(slot, isDone);
+                      const schoolSlot = isSchoolSlot(slot);
                       const linkedTask = slot.linkedTaskId
                         ? tasks.find((t) => t.id === slot.linkedTaskId)
                         : undefined;
                       const seriesDayNum = linkedTask
-                        ? slot.seriesDayIndex ??
+                        ? slot.seriesOrder ??
+                          slot.seriesDayIndex ??
                           Math.max(
                             1,
                             slots
                               .filter((s) => s.linkedTaskId === linkedTask.id)
                               .sort((a, b) =>
-                                (a.specificDateISO ?? '9999-12-31').localeCompare(
-                                  b.specificDateISO ?? '9999-12-31',
-                                ),
+                                (a.seriesOrder ?? a.seriesDayIndex ?? 999) -
+                                (b.seriesOrder ?? b.seriesDayIndex ?? 999),
                               )
                               .findIndex((s) => s.id === slot.id) + 1,
                           )
@@ -2361,15 +2445,8 @@ export const DayView = memo(function DayView({
                       const seriesTotalDays = linkedTask
                         ? Math.max(1, linkedTask.plannedDays ?? 1, seriesDayNum ?? 1)
                         : undefined;
-                      const dayTasks =
-                        linkedTask && seriesDayNum
-                          ? (linkedTask.checklist ?? []).filter(
-                              (c) => c.dayIndex === seriesDayNum,
-                            )
-                          : [];
-                      const dayTasksDone = dayTasks.filter((c) => c.done).length;
 
-                      const isRegularSlot = !linkedTask && !slot.linkedMissedId;
+                      const kindLabel = formatSessionKindLabel(slot);
                       const slotChecks = slot.checklist ?? [];
                       const slotChecksDone = slotChecks.filter((c) => c.done).length;
                       const slotUnit = findSyllabusUnit(slot.unitId);
@@ -2387,10 +2464,18 @@ export const DayView = memo(function DayView({
                           </p>
                           <p className="truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
                             <span className={`font-bold ${meta.text}`}>{meta.short}</span>
+                            {!schoolSlot && (
+                              <>
+                                {' · '}
+                                <span className="font-semibold text-blue-700 dark:text-cyan-300">
+                                  {kindLabel}
+                                </span>
+                              </>
+                            )}
                             {linkedTask && seriesDayNum && seriesTotalDays
-                              ? ` · Day ${seriesDayNum}/${seriesTotalDays}`
+                              ? ` · ${linkedTask.title} (S${seriesDayNum}/${seriesTotalDays})`
                               : ''}
-                            {isRegularSlot && slot.taskKind && slot.taskKind !== 'general'
+                            {!linkedTask && slot.taskKind && slot.taskKind !== 'general'
                               ? ` · ${
                                   slot.taskKind === 'homework'
                                     ? 'HW'
@@ -2399,20 +2484,17 @@ export const DayView = memo(function DayView({
                                       : 'Missed'
                                 }`
                               : ''}
-                            {isRegularSlot && slotUnit ? ` · ${slotUnit.code}` : ''}
+                            {slotUnit ? ` · ${slotUnit.code}` : ''}
                             {' · '}
                             {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
-                            {dayTasks.length > 0
-                              ? ` · ${dayTasksDone}/${dayTasks.length} tasks`
-                              : ''}
-                            {isRegularSlot && slotChecks.length > 0
+                            {slotChecks.length > 0
                               ? ` · ${slotChecksDone}/${slotChecks.length} checks`
                               : ''}
                             {isInc &&
                               !isDone &&
                               ` · Split (${formatDuration(todayLoggedBySlot[slot.id] ?? 0)})`}
                           </p>
-                          {isRegularSlot && slotChecks.length > 0 && (
+                          {!schoolSlot && slotChecks.length > 0 && (
                             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                               <div
                                 className={`h-full rounded-full transition-[width] duration-300 ${meta.bar}`}
@@ -2446,15 +2528,7 @@ export const DayView = memo(function DayView({
                               )}
                             </button>
 
-                            {linkedTask && onOpenPlannerForTask ? (
-                              <button
-                                type="button"
-                                onClick={() => onOpenPlannerForTask(linkedTask.id)}
-                                className="min-w-0 flex-1 text-left"
-                              >
-                                {contentNode}
-                              </button>
-                            ) : isRegularSlot ? (
+                            {!schoolSlot ? (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2476,7 +2550,19 @@ export const DayView = memo(function DayView({
                                 </span>
                               ) : (
                                 <>
-                                  {isRegularSlot && !isSchoolSlot(slot) && onUpdateSlot && (
+                                  {linkedTask && onOpenPlannerForTask && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenPlannerForTask(linkedTask.id)}
+                                      title={`Open ${linkedTask.title} Series`}
+                                      aria-label={`Open series ${linkedTask.title}`}
+                                      className="ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
+                                    >
+                                      <Layers className="h-3 w-3" />
+                                      <span className="hidden sm:inline">Series</span>
+                                    </button>
+                                  )}
+                                  {!schoolSlot && onUpdateSlot && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2525,8 +2611,8 @@ export const DayView = memo(function DayView({
                             </div>
                           </div>
 
-                          {/* Inline Accordion Checklist for Regular Slots */}
-                          {isRegularSlot && isExpanded && onUpdateSlot && (
+                          {/* Universal Inline Accordion Checklist for All Non-School Sessions */}
+                          {!schoolSlot && isExpanded && onUpdateSlot && (
                             <div className="animate-panel-in mt-2.5 space-y-1.5 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
                               {slotChecks.length > 0 ? (
                                 slotChecks.map((item) => (
@@ -2558,7 +2644,7 @@ export const DayView = memo(function DayView({
                                 ))
                               ) : (
                                 <p className="px-1 text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
-                                  No checkboxes yet — add items below or tap the card for details.
+                                  No checkboxes yet — add items below or tap the session to edit.
                                 </p>
                               )}
 
@@ -2607,6 +2693,196 @@ export const DayView = memo(function DayView({
                         </div>
                       );
                     })}
+
+                    {/* Queued Standalone Sessions (Unscheduled Pool) */}
+                    {standaloneQueuedSessions.length > 0 && (
+                      <div className="pt-2">
+                        <div className="mb-1.5 flex items-center justify-between px-1">
+                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                            <Inbox className="h-3 w-3" />
+                            <span>Queued Sessions ({standaloneQueuedSessions.length})</span>
+                          </span>
+                          <span className="text-[10.5px] text-[#0B234A]/65 dark:text-sky-200/70">
+                            Complete anytime or assign a slot
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {standaloneQueuedSessions.map((session) => {
+                            const meta = getSlotVisualMeta(session);
+                            const checkCls = getSlotCheckStyle(session, false);
+                            const kindLabel = formatSessionKindLabel(session);
+                            const dur = Math.max(
+                              15,
+                              session.plannedDurationMins ??
+                                getDurationMinutes(session.startTime, session.endTime),
+                            );
+                            const slotChecks = session.checklist ?? [];
+                            const slotChecksDone = slotChecks.filter((c) => c.done).length;
+                            const slotUnit = findSyllabusUnit(session.unitId);
+                            const isExpanded = Boolean(expandedSlotIds[session.id]);
+                            const inlineKey = `slot:${session.id}`;
+                            return (
+                              <div
+                                key={`queued-sess-${session.id}`}
+                                className={`rounded-[22px] border px-3.5 py-2.5 ${getSlotGlassClass(session)}`}
+                              >
+                                <div className="flex items-center justify-between gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptics.success();
+                                      triggerFxFlash(session.id);
+                                      onToggleQueuedSessionComplete?.(session.id);
+                                    }}
+                                    aria-label={`Complete queued ${session.title}`}
+                                    className={`tactile-press relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors before:absolute before:-inset-2 before:content-[''] ${checkCls}`}
+                                  />
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptics.tap();
+                                      setInspectSlotId(session.id);
+                                    }}
+                                    className="min-w-0 flex-1 text-left"
+                                  >
+                                    <p className="truncate text-xs font-semibold text-[#07142B] dark:text-white">
+                                      {session.title}
+                                    </p>
+                                    <p className="truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
+                                      <span className={`font-bold ${meta.text}`}>{meta.short}</span>
+                                      {' · '}
+                                      <span className="font-semibold text-cyan-700 dark:text-cyan-300">
+                                        {kindLabel}
+                                      </span>
+                                      {slotUnit ? ` · ${slotUnit.code}` : ''}
+                                      {' · '}
+                                      <span className="tabular-nums">{formatDuration(dur)}</span>
+                                      {slotChecks.length > 0
+                                        ? ` · ${slotChecksDone}/${slotChecks.length} checks`
+                                        : ''}
+                                    </p>
+                                  </button>
+
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {onUpdateSlot && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          haptics.tick();
+                                          setExpandedSlotIds((prev) => ({
+                                            ...prev,
+                                            [session.id]: !prev[session.id],
+                                          }));
+                                        }}
+                                        aria-label={`Toggle checkboxes for ${session.title}`}
+                                        className={`ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2 text-[10.5px] font-semibold text-[#0B234A]/80 dark:text-sky-100 ${
+                                          isExpanded ? 'ring-1 ring-blue-500/45 dark:ring-cyan-300/45' : ''
+                                        }`}
+                                      >
+                                        <ListChecks className="h-3.5 w-3.5" />
+                                        {slotChecks.length > 0 && (
+                                          <span className="tabular-nums">
+                                            {slotChecksDone}/{slotChecks.length}
+                                          </span>
+                                        )}
+                                      </button>
+                                    )}
+                                    {onRequestSlotPicker && onScheduleStandaloneSlot && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          haptics.tap();
+                                          onRequestSlotPicker(
+                                            {
+                                              title: session.title,
+                                              subject: session.subject,
+                                              durationMins: dur,
+                                              deadlineISO: session.deadlineISO,
+                                              importance: session.importance,
+                                              autoBlockDefault: session.autoBlock,
+                                              badgeLabel: `${meta.name} · ${kindLabel}`,
+                                              initialMode: 'auto',
+                                              targetSessionId: session.id,
+                                            },
+                                            (sug) => onScheduleStandaloneSlot(session, sug),
+                                          );
+                                        }}
+                                        className="inline-flex h-8 items-center gap-1 rounded-full bg-blue-600 px-2.5 text-[10.5px] font-semibold text-white shadow-sm dark:bg-blue-500 whitespace-nowrap"
+                                      >
+                                        <CalendarPlus className="h-3 w-3" />
+                                        <span>Slot</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {isExpanded && onUpdateSlot && (
+                                  <div className="animate-panel-in mt-2.5 space-y-1.5 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
+                                    {slotChecks.map((item) => (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => handleToggleInlineSlotCheck(session, item.id)}
+                                        className="ios-glass-control flex min-h-[38px] w-full items-center gap-2.5 rounded-[14px] px-3 py-1.5 text-left"
+                                      >
+                                        <span
+                                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                            item.done
+                                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                                              : 'border-blue-500/45 bg-white/40 dark:border-cyan-300/45 dark:bg-white/5'
+                                          }`}
+                                        >
+                                          {item.done && <Check className="animate-check-pop h-3 w-3 stroke-[3]" />}
+                                        </span>
+                                        <span
+                                          className={`flex-1 text-xs ${
+                                            item.done
+                                              ? 'line-through opacity-60'
+                                              : 'text-[#07142B] dark:text-white'
+                                          }`}
+                                        >
+                                          {item.text}
+                                        </span>
+                                      </button>
+                                    ))}
+                                    <div className="flex items-center gap-1.5 pt-0.5">
+                                      <input
+                                        type="text"
+                                        value={inlineCheckDraft[inlineKey] ?? ''}
+                                        onChange={(e) =>
+                                          setInlineCheckDraft((prev) => ({
+                                            ...prev,
+                                            [inlineKey]: e.target.value,
+                                          }))
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleAddInlineSlotCheck(session);
+                                          }
+                                        }}
+                                        placeholder="Add quick checkbox..."
+                                        className="ios-glass-control min-h-[36px] flex-1 rounded-full px-3 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!(inlineCheckDraft[inlineKey] ?? '').trim()}
+                                        onClick={() => handleAddInlineSlotCheck(session)}
+                                        aria-label="Add checkbox item"
+                                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-40 dark:bg-blue-500"
+                                      >
+                                        <Plus className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {activeTasksSorted.map((task) => {
                       const isDone = task.status === 'completed';
@@ -3017,10 +3293,10 @@ export const DayView = memo(function DayView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => openQuickAdd('slot')}
+                  onClick={() => openQuickAdd('session')}
                   className="font-semibold text-blue-700 dark:text-cyan-300"
                 >
-                  + Add Slot
+                  + Add Session
                 </button>
               </div>
             ) : (
@@ -3334,9 +3610,9 @@ export const DayView = memo(function DayView({
         <div className="ios-glass-control mt-3.5 grid grid-cols-3 gap-1 rounded-full p-1">
           {(
             [
-              { id: 'task', label: 'Task' },
-              { id: 'slot', label: 'Study Slot' },
-              { id: 'missed', label: 'Missed' },
+              { id: 'session', label: 'Add Session' },
+              { id: 'task', label: 'Quick Series' },
+              { id: 'missed', label: 'Log Missed' },
             ] as { id: QuickAddKind; label: string }[]
           ).map((k) => (
             <button
@@ -3357,7 +3633,7 @@ export const DayView = memo(function DayView({
           ))}
         </div>
 
-        {!(quickKind === 'slot' && qaSlotCat === 'class' && qaIsSchool) && (
+        {!(quickKind === 'session' && qaSlotCat === 'class' && qaIsSchool) && (
           <div className="ios-glass-control mt-3 grid grid-cols-4 gap-1 rounded-full p-1">
             {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
               const meta = SUBJECT_META[subj];
@@ -3382,25 +3658,36 @@ export const DayView = memo(function DayView({
         )}
 
         <div className="mt-3 space-y-3">
-          {quickKind === 'slot' ? (
+          {quickKind === 'session' ? (
             <>
+              {/* Two-Tier Category Group: Self-Study vs Class */}
               <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
                 {(
                   [
                     { id: 'self-study', label: 'Self-Study' },
-                    { id: 'class', label: 'One-Off Class' },
+                    { id: 'class', label: 'Class' },
                   ] as { id: SlotCategory; label: string }[]
                 ).map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => {
+                      haptics.tick();
                       setQaSlotCat(c.id);
-                      if (c.id !== 'class') setQaIsSchool(false);
+                      if (c.id === 'class') {
+                        if (!CLASS_SESSION_KINDS.includes(qaSessionKind)) {
+                          setQaSessionKind('live');
+                        }
+                      } else {
+                        setQaIsSchool(false);
+                        if (!SELF_STUDY_SESSION_KINDS.includes(qaSessionKind)) {
+                          setQaSessionKind('study');
+                        }
+                      }
                     }}
-                    className={`min-h-[32px] rounded-full text-xs font-semibold ${
+                    className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors ${
                       qaSlotCat === c.id
-                        ? 'bg-blue-600 text-white'
+                        ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
                     }`}
                   >
@@ -3409,39 +3696,127 @@ export const DayView = memo(function DayView({
                 ))}
               </div>
 
-              {qaSlotCat === 'class' && (
-                <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      setQaIsSchool(false);
-                      if (qaTitle === 'School') setQaTitle('');
-                    }}
-                    className={`min-h-[32px] rounded-full text-xs font-semibold ${
-                      !qaIsSchool
-                        ? 'bg-blue-600 text-white'
-                        : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                    }`}
-                  >
-                    Subject Class
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      setQaIsSchool(true);
-                      setQaAutoBlock(false);
-                      if (!qaTitle.trim()) setQaTitle('School');
-                    }}
-                    className={`min-h-[32px] rounded-full text-xs font-semibold ${
-                      qaIsSchool
-                        ? 'school-bar-gradient text-white shadow-sm'
-                        : SCHOOL_VISUAL_META.text
-                    }`}
-                  >
-                    School · Blue &amp; Gold
-                  </button>
+              {qaSlotCat === 'class' ? (
+                <div className="space-y-2">
+                  <div className="ios-glass-control grid grid-cols-4 gap-1 rounded-full p-1">
+                    {CLASS_SESSION_KINDS.map((kind) => {
+                      const active = !qaIsSchool && qaSessionKind === kind;
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setQaIsSchool(false);
+                            setQaSessionKind(kind);
+                            if (qaTitle === 'School') setQaTitle('');
+                          }}
+                          className={`min-h-[32px] rounded-full text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                              : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                          }`}
+                        >
+                          {SESSION_KIND_META[kind].short}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setQaIsSchool(true);
+                        setQaAutoBlock(false);
+                        if (!qaTitle.trim()) setQaTitle('School');
+                      }}
+                      className={`min-h-[32px] rounded-full text-[11px] font-semibold ${
+                        qaIsSchool
+                          ? 'school-bar-gradient text-white shadow-sm'
+                          : SCHOOL_VISUAL_META.text
+                      }`}
+                    >
+                      School
+                    </button>
+                  </div>
+
+                  {!qaIsSchool && qaSessionKind === 'recording' && (
+                    <div className="ios-glass-control flex items-center justify-between gap-2 rounded-full px-3.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                        Playback Speed
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {([1, 1.25, 1.5, 2] as const).map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => {
+                              haptics.tick();
+                              setQaPlaybackSpeed(spd);
+                            }}
+                            className={`tabular-nums min-h-[28px] rounded-full px-2.5 text-[11px] font-semibold ${
+                              qaPlaybackSpeed === spd
+                                ? 'bg-blue-600 text-white dark:bg-blue-500'
+                                : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                            }`}
+                          >
+                            {spd}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
+                    {SELF_STUDY_SESSION_KINDS.map((kind) => {
+                      const active = qaSessionKind === kind;
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setQaSessionKind(kind);
+                          }}
+                          className={`min-h-[32px] rounded-full text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                              : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                          }`}
+                        >
+                          {SESSION_KIND_META[kind].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="ios-glass-control grid grid-cols-4 gap-1 rounded-full p-1">
+                    {(
+                      [
+                        { id: 'general', label: 'General' },
+                        { id: 'unit-covering', label: 'Unit' },
+                        { id: 'homework', label: 'Homework' },
+                        { id: 'missed', label: 'Missed' },
+                      ] as { id: RegularSlotKind; label: string }[]
+                    ).map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setQaSlotKind(k.id);
+                        }}
+                        className={`min-h-[30px] rounded-full text-[11px] font-semibold transition-colors ${
+                          qaSlotKind === k.id
+                            ? 'bg-blue-600 text-white dark:bg-blue-500'
+                            : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                        }`}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -3452,39 +3827,10 @@ export const DayView = memo(function DayView({
                 placeholder={
                   qaSlotCat === 'class' && qaIsSchool
                     ? 'School (or custom label)'
-                    : 'Slot name (e.g., Unit 05 Past Paper)'
+                    : 'Session name (e.g., Unit 05 Organic Mechanisms, Past Paper...)'
                 }
                 className="ios-glass-control w-full rounded-[22px] px-4 py-3 text-sm text-[#07142B] placeholder:text-[#0B234A]/45 focus:outline-none dark:text-white dark:placeholder:text-sky-200/45"
               />
-
-              {qaSlotCat === 'self-study' && (
-                <div className="ios-glass-control grid grid-cols-4 gap-1 rounded-full p-1">
-                  {(
-                    [
-                      { id: 'general', label: 'General' },
-                      { id: 'unit-covering', label: 'Unit' },
-                      { id: 'homework', label: 'Homework' },
-                      { id: 'missed', label: 'Missed' },
-                    ] as { id: RegularSlotKind; label: string }[]
-                  ).map((k) => (
-                    <button
-                      key={k.id}
-                      type="button"
-                      onClick={() => {
-                        haptics.tick();
-                        setQaSlotKind(k.id);
-                      }}
-                      className={`min-h-[30px] rounded-full text-[11px] font-semibold transition-colors ${
-                        qaSlotKind === k.id
-                          ? 'bg-blue-600 text-white dark:bg-blue-500'
-                          : 'text-[#0B234A]/75 dark:text-sky-200/80'
-                      }`}
-                    >
-                      {k.label}
-                    </button>
-                  ))}
-                </div>
-              )}
 
               {!(qaSlotCat === 'class' && qaIsSchool) && SYLLABUS_UNITS[qaSubject].length > 0 && (
                 <select
@@ -3514,8 +3860,36 @@ export const DayView = memo(function DayView({
                 </select>
               )}
 
+              {!(qaSlotCat === 'class' && qaIsSchool) && (
+                <div>
+                  <p className="mb-1 text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Duration (Queue / Auto-Slot)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SUGGEST_SESSION_CHIPS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setQaEstSlotMins(m);
+                          setQaEnd(minutesToHHMM(Math.min(1425, toMinutes(qaStart) + m)));
+                        }}
+                        className={`tabular-nums min-h-[30px] rounded-full px-3 text-[11px] font-semibold ${
+                          qaEstSlotMins === m
+                            ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                            : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100'
+                        }`}
+                      >
+                        {formatDuration(m)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="ios-glass-control flex items-center justify-between gap-2 rounded-full px-4 py-2.5">
-                <span className="text-xs font-semibold text-[#07142B] dark:text-white">Date</span>
+                <span className="text-xs font-semibold text-[#07142B] dark:text-white">Date (for Direct Schedule)</span>
                 <input
                   type="date"
                   value={qaSlotDate}
@@ -3545,7 +3919,7 @@ export const DayView = memo(function DayView({
 
               {qaInvalidRange && (
                 <p className="text-xs font-medium text-orange-600 dark:text-orange-300">
-                  End time must be after start time.
+                  End time must be after start time for Direct Schedule.
                 </p>
               )}
 
@@ -3626,7 +4000,7 @@ export const DayView = memo(function DayView({
                 onChange={(e) => setQaTitle(e.target.value)}
                 placeholder={
                   quickKind === 'task'
-                    ? 'Task title (e.g., 2022 MCQ Mistakes)'
+                    ? 'Series name (e.g., Unit 05 Genetics)'
                     : 'Missed lesson / homework title'
                 }
                 className="ios-glass-control w-full rounded-[22px] px-4 py-3 text-sm text-[#07142B] placeholder:text-[#0B234A]/45 focus:outline-none dark:text-white dark:placeholder:text-sky-200/45"
@@ -3810,7 +4184,7 @@ export const DayView = memo(function DayView({
           )}
         </div>
 
-        <div className="mt-5 flex items-center gap-2.5">
+        <div className="mt-5 flex flex-wrap items-center gap-2">
           {onOpenPapers && (
             <button
               type="button"
@@ -3818,22 +4192,55 @@ export const DayView = memo(function DayView({
                 setQuickAddOpen(false);
                 onOpenPapers();
               }}
-              className="ios-glass-control min-h-[44px] rounded-full px-4 text-xs font-semibold text-sky-700 dark:text-cyan-300"
+              className="ios-glass-control min-h-[44px] rounded-full px-3.5 text-xs font-semibold text-sky-700 dark:text-cyan-300 whitespace-nowrap"
             >
               Log Paper →
             </button>
           )}
-          <button
-            type="button"
-            disabled={
-              (!qaTitle.trim() && !(quickKind === 'slot' && qaSlotCat === 'class' && qaIsSchool)) ||
-              (quickKind === 'slot' && qaInvalidRange)
-            }
-            onClick={handleSubmitQuickAdd}
-            className="min-h-[44px] flex-1 rounded-full bg-blue-600 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
-          >
-            Save {quickKind === 'task' ? 'Task' : quickKind === 'slot' ? 'Study Slot' : 'Missed Item'}
-          </button>
+          {quickKind === 'session' ? (
+            <>
+              {!(qaSlotCat === 'class' && qaIsSchool) && (
+                <button
+                  type="button"
+                  disabled={!qaTitle.trim() && !qaUnitId}
+                  onClick={() => handleSubmitQuickAdd('queue')}
+                  className="ios-glass-control min-h-[44px] flex-1 rounded-full px-3 text-xs font-semibold text-cyan-700 disabled:opacity-45 dark:text-cyan-300 whitespace-nowrap"
+                >
+                  Queue
+                </button>
+              )}
+              {!(qaSlotCat === 'class' && qaIsSchool) && onRequestSlotPicker && (
+                <button
+                  type="button"
+                  disabled={!qaTitle.trim() && !qaUnitId}
+                  onClick={() => handleSubmitQuickAdd('auto')}
+                  className="ios-glass-control min-h-[44px] flex-1 rounded-full px-3 text-xs font-semibold text-blue-700 disabled:opacity-45 dark:text-sky-100 whitespace-nowrap"
+                >
+                  Auto Slot
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={
+                  (!qaTitle.trim() && !qaUnitId && !(qaSlotCat === 'class' && qaIsSchool)) ||
+                  qaInvalidRange
+                }
+                onClick={() => handleSubmitQuickAdd('schedule')}
+                className="min-h-[44px] flex-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500 whitespace-nowrap"
+              >
+                Schedule
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={!qaTitle.trim() && !qaUnitId}
+              onClick={() => handleSubmitQuickAdd('schedule')}
+              className="min-h-[44px] flex-1 rounded-full bg-blue-600 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
+            >
+              Save {quickKind === 'task' ? 'Series' : 'Missed Item'}
+            </button>
+          )}
         </div>
       </CrystalSheet>
 
@@ -3922,23 +4329,57 @@ export const DayView = memo(function DayView({
           : null;
         if (!inspectSlot || !onUpdateSlot) return null;
         const targetDate = inspectSlot.specificDateISO ?? todayISO;
-        const isDone = (dailyLogs[targetDate]?.completedSlotIds ?? []).includes(
-          inspectSlot.id,
-        );
+        const isDone = inspectSlot.isUnscheduled
+          ? Boolean(inspectSlot.isCompleted)
+          : (dailyLogs[targetDate]?.completedSlotIds ?? []).includes(inspectSlot.id);
         const reward = computeSlotReward(inspectSlot, missedItems);
+        const dur = Math.max(
+          15,
+          inspectSlot.plannedDurationMins ??
+            getDurationMinutes(inspectSlot.startTime, inspectSlot.endTime),
+        );
         return (
           <RegularSlotDetailSheet
             slot={inspectSlot}
             allSlots={slots}
+            tasks={tasks}
             dateISO={targetDate}
             isCompleted={isDone}
             xpReward={reward.xp}
             onClose={() => setInspectSlotId(null)}
-            onToggleComplete={() =>
-              triggerCompleteToggle(targetDate, inspectSlot, isDone)
-            }
+            onToggleComplete={() => {
+              if (inspectSlot.isUnscheduled) {
+                haptics.success();
+                onToggleQueuedSessionComplete?.(inspectSlot.id);
+              } else {
+                triggerCompleteToggle(targetDate, inspectSlot, isDone);
+              }
+            }}
             onUpdateSlot={onUpdateSlot}
             onDeleteSlot={onDeleteSlot}
+            onUnscheduleSlot={onUnscheduleSlot}
+            onLinkSlotToSeries={onLinkSlotToSeries}
+            onScheduleSlot={
+              inspectSlot.isUnscheduled && onRequestSlotPicker && onScheduleStandaloneSlot
+                ? (sess) => {
+                    setInspectSlotId(null);
+                    onRequestSlotPicker(
+                      {
+                        title: sess.title,
+                        subject: sess.subject,
+                        durationMins: dur,
+                        deadlineISO: sess.deadlineISO,
+                        importance: sess.importance,
+                        autoBlockDefault: sess.autoBlock,
+                        badgeLabel: `${SUBJECT_META[sess.subject].name} · ${formatSessionKindLabel(sess)}`,
+                        initialMode: 'auto',
+                        targetSessionId: sess.id,
+                      },
+                      (sug) => onScheduleStandaloneSlot(sess, sug),
+                    );
+                  }
+                : undefined
+            }
             onConvertToSeries={onConvertSlotToSeries}
             onOpenTimetable={onGoToTimetable}
           />

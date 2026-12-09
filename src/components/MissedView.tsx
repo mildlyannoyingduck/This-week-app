@@ -300,7 +300,7 @@ export const MissedView = memo(function MissedView({
   }, [missedItems, statsById]);
 
   const activeCatchUpClasses = useMemo(
-    () => slots.filter((s) => s.isCatchUpClass),
+    () => slots.filter((s) => s.isCatchUpClass && !s.isUnscheduled),
     [slots],
   );
 

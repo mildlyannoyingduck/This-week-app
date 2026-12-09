@@ -22,7 +22,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'day', label: 'Home', icon: CrystalHomeIcon },
   { id: 'timetable', label: 'Timetable', icon: CrystalTimetableIcon },
-  { id: 'planner', label: 'Planner', icon: CrystalPlannerIcon },
+  { id: 'planner', label: 'Series', icon: CrystalPlannerIcon },
   { id: 'missed', label: 'Missed', icon: CrystalMissedIcon },
   { id: 'papers', label: 'Papers', icon: CrystalPapersIcon },
 ];

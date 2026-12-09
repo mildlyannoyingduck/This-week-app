@@ -63,6 +63,8 @@ export interface ClassPreset {
 
 export type RegularSlotKind = 'general' | 'unit-covering' | 'homework' | 'missed';
 
+export type SessionKind = 'live' | 'recording' | 'discussion' | 'study' | 'questions';
+
 export interface TimetableSlot {
   id: string;
   day: DayOfWeek;
@@ -80,6 +82,12 @@ export interface TimetableSlot {
   linkedTaskId?: string;
   linkedMissedId?: string;
   seriesDayIndex?: number;
+  seriesOrder?: number;
+  sessionKind?: SessionKind;
+  playbackSpeed?: 1 | 1.25 | 1.5 | 2;
+  isUnscheduled?: boolean;
+  plannedDurationMins?: number;
+  isCompleted?: boolean;
   unitId?: string;
   revisionStage?: RevisionStage;
   sourceClassSlotId?: string;
@@ -188,6 +196,8 @@ export interface SlotSuggestion {
   deadlineFit?: 'before-deadline' | 'after-deadline' | 'no-deadline';
   dateISO?: string;
   seriesDayIndex?: number;
+  sessionTitle?: string;
+  targetSessionId?: string;
 }
 
 export interface WeekPerformance {

@@ -1747,11 +1747,23 @@ export default function App() {
       );
       const loopTaskId = existingLoop?.id ?? `task-loop-${Date.now()}`;
 
+      const stageNames: Record<RevisionStage, string> = {
+        r1: 'Fresh Spark',
+        r2: '24h Recall',
+        r3: 'Fade Guard',
+        r4: 'Pre-Class Lock',
+      };
       const stageLabels: Record<RevisionStage, string> = {
         r1: 'Fresh Spark (+0d)',
         r2: '24h Recall (+1d)',
         r3: 'Fade Guard (+4d)',
         r4: 'Pre-Class Lock (+6d)',
+      };
+      const stageChecklistTexts: Record<RevisionStage, string> = {
+        r1: 'Same Day · Fresh Spark quick recall (30m)',
+        r2: 'Next Day · 24h Recall active review (30m)',
+        r3: 'Day +4 · Fade Guard problem recall (30m)',
+        r4: 'Day +6 · Pre-Class Lock synthesis (30m)',
       };
 
       const stageOrder: RevisionStage[] = ['r1', 'r2', 'r3', 'r4'];
@@ -1761,20 +1773,32 @@ export default function App() {
         return {
           id: `slot-rev-${classSlot.id}-${stage}-${baseTs + idx}`,
           day: sug.day,
+          specificDateISO: sug.dateISO,
           startTime: sug.startTime,
           endTime: sug.endTime,
           category: 'self-study',
+          sessionKind: 'study',
           subject: classSlot.subject,
-          title: `${classSlot.title}`,
+          unitId: classSlot.unitId,
+          title: `${stageNames[stage]} · ${classSlot.title}`,
           subtitle: stageLabels[stage],
           autoBlock: sug.autoBlock,
           mode: 'online',
           travelBeforeMins: 0,
           travelAfterMins: 0,
+          plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
           linkedTaskId: loopTaskId,
           revisionStage: stage,
           seriesDayIndex: idx + 1,
+          seriesOrder: idx + 1,
           sourceClassSlotId: classSlot.id,
+          checklist: [
+            {
+              id: `chk-${stage}-${baseTs + idx}`,
+              text: stageChecklistTexts[stage],
+              done: false,
+            },
+          ],
         };
       });
 
@@ -1783,25 +1807,19 @@ export default function App() {
         ...newReviseSlots,
       ]);
 
-      const loopChecklist = [
-        { id: `chk-r1-${baseTs}`, text: 'Same Day · Fresh Spark quick recall (30m)', done: false, dayIndex: 1 },
-        { id: `chk-r2-${baseTs + 1}`, text: 'Next Day · 24h Recall active review (30m)', done: false, dayIndex: 2 },
-        { id: `chk-r3-${baseTs + 2}`, text: 'Day +4 · Fade Guard problem recall (30m)', done: false, dayIndex: 3 },
-        { id: `chk-r4-${baseTs + 3}`, text: 'Day +6 · Pre-Class Lock synthesis (30m)', done: false, dayIndex: 4 },
-      ];
-
       if (!existingLoop) {
         const loopTask: StudyTask = {
           id: loopTaskId,
           title: `${classSlot.title} · Recall Cadence`,
           subject: classSlot.subject,
+          unitId: classSlot.unitId,
           kind: 'revision-loop',
           plannedDays: 4,
           sourceClassSlotId: classSlot.id,
           sourceClassTitle: classSlot.title,
           defaultSessionMins: 30,
           importance: 'medium',
-          checklist: loopChecklist,
+          checklist: [],
           notes: `4-Pass Recall Cadence (+0 · +1 · +4 · +6d) linked to ${classSlot.day} ${classSlot.title}`,
           status: 'active',
           order: tasks.length,
@@ -1905,8 +1923,40 @@ export default function App() {
   const handleApproveSuggestedSlot = useCallback(
     (task: StudyTask, sug: SlotSuggestion) => {
       const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
-      const totalDays = Math.max(1, task.plannedDays ?? 1, sug.seriesDayIndex ?? 1);
-      const dayTag = sug.seriesDayIndex ? `Day ${sug.seriesDayIndex}/${totalDays}` : '';
+      const durMins = Math.max(15, getDurationMinutes(sug.startTime, sug.endTime));
+      const existingQueued = slotsRef.current.find(
+        (s) =>
+          (sug.targetSessionId && s.id === sug.targetSessionId) ||
+          (s.linkedTaskId === task.id &&
+            s.isUnscheduled &&
+            sug.seriesDayIndex !== undefined &&
+            (s.seriesOrder === sug.seriesDayIndex || s.seriesDayIndex === sug.seriesDayIndex)),
+      );
+
+      if (existingQueued) {
+        setSlots((prev) =>
+          prev.map((s) =>
+            s.id === existingQueued.id
+              ? {
+                  ...s,
+                  isUnscheduled: false,
+                  day: sug.day,
+                  specificDateISO: targetDate,
+                  startTime: sug.startTime,
+                  endTime: sug.endTime,
+                  autoBlock: sug.autoBlock,
+                  plannedDurationMins: durMins,
+                }
+              : s,
+          ),
+        );
+        return;
+      }
+
+      const linkedCount = slotsRef.current.filter((s) => s.linkedTaskId === task.id).length;
+      const nextOrder = sug.seriesDayIndex ?? linkedCount + 1;
+      const totalDays = Math.max(1, task.plannedDays ?? 1, nextOrder);
+      const dayTag = `Session ${nextOrder}/${totalDays}`;
       const kindFallback =
         task.kind === 'homework'
           ? task.sourceClassTitle
@@ -1917,34 +1967,27 @@ export default function App() {
               ? `Missed · ${task.sourceClassTitle}`
               : 'Missed Catch-Up'
             : sug.reason;
-      const fallbackSubtitle = dayTag ? `${dayTag} · ${kindFallback}` : kindFallback;
       const newSlot: TimetableSlot = {
         id: `slot-task-${Date.now()}`,
         day: sug.day,
         specificDateISO: targetDate,
         startTime: sug.startTime,
         endTime: sug.endTime,
-        category: 'self-study',
+        category: task.kind === 'missed' ? 'class' : 'self-study',
+        sessionKind: task.kind === 'missed' ? 'recording' : 'study',
         subject: task.subject,
         unitId: task.unitId,
-        title: task.title,
-        subtitle:
-          sug.seriesDayIndex && sug.reason === 'Scheduled manually'
-            ? fallbackSubtitle
-            : task.kind === 'homework' && sug.reason === 'Scheduled manually'
-              ? fallbackSubtitle
-              : sug.reason
-                ? dayTag && !sug.reason.includes(`Day ${sug.seriesDayIndex}`)
-                  ? `${dayTag} · ${sug.reason}`
-                  : sug.reason
-                : fallbackSubtitle,
+        title: totalDays === 1 ? task.title : `${task.title} · Session ${nextOrder}`,
+        subtitle: `${dayTag} · ${kindFallback || 'Series'}`,
         autoBlock: sug.autoBlock,
         mode: 'online',
         travelBeforeMins: 0,
         travelAfterMins: 0,
+        plannedDurationMins: durMins,
         linkedTaskId: task.id,
         revisionStage: sug.revisionStage,
-        seriesDayIndex: sug.seriesDayIndex,
+        seriesDayIndex: nextOrder,
+        seriesOrder: nextOrder,
       };
       setSlots((prev) => [...prev, newSlot]);
     },
@@ -1960,42 +2003,181 @@ export default function App() {
         task.plannedDays ?? 1,
         ...suggestions.map((s, i) => s.seriesDayIndex ?? i + 1),
       );
-      const newSlots: TimetableSlot[] = suggestions.map((sug, idx) => {
-        const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
-        const dayNum = sug.seriesDayIndex ?? idx + 1;
-        const kindLabel =
-          task.kind === 'homework'
-            ? task.sourceClassTitle
-              ? `Homework · ${task.sourceClassTitle}`
-              : 'Class Homework'
-            : task.kind === 'missed'
-              ? task.sourceClassTitle
-                ? `Missed · ${task.sourceClassTitle}`
-                : 'Missed Catch-Up'
-              : 'Series';
-        return {
-          id: `slot-task-${baseTs}-${idx}`,
-          day: sug.day,
-          specificDateISO: targetDate,
-          startTime: sug.startTime,
-          endTime: sug.endTime,
-          category: 'self-study',
-          subject: task.subject,
-          unitId: task.unitId,
-          title: task.title,
-          subtitle: `Day ${dayNum}/${totalDays} · ${kindLabel}`,
-          autoBlock: sug.autoBlock,
-          mode: 'online',
-          travelBeforeMins: 0,
-          travelAfterMins: 0,
-          linkedTaskId: task.id,
-          revisionStage: sug.revisionStage,
-          seriesDayIndex: dayNum,
-        };
+      setSlots((prev) => {
+        const next = [...prev];
+        suggestions.forEach((sug, idx) => {
+          const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
+          const dayNum = sug.seriesDayIndex ?? idx + 1;
+          const durMins = Math.max(15, getDurationMinutes(sug.startTime, sug.endTime));
+          const existingIdx = next.findIndex(
+            (s) =>
+              (sug.targetSessionId && s.id === sug.targetSessionId) ||
+              (s.linkedTaskId === task.id &&
+                s.isUnscheduled &&
+                (s.seriesOrder === dayNum || s.seriesDayIndex === dayNum)),
+          );
+          if (existingIdx >= 0) {
+            next[existingIdx] = {
+              ...next[existingIdx],
+              isUnscheduled: false,
+              day: sug.day,
+              specificDateISO: targetDate,
+              startTime: sug.startTime,
+              endTime: sug.endTime,
+              autoBlock: sug.autoBlock,
+              plannedDurationMins: durMins,
+            };
+          } else {
+            const kindLabel =
+              task.kind === 'homework'
+                ? task.sourceClassTitle
+                  ? `Homework · ${task.sourceClassTitle}`
+                  : 'Class Homework'
+                : task.kind === 'missed'
+                  ? task.sourceClassTitle
+                    ? `Missed · ${task.sourceClassTitle}`
+                    : 'Missed Catch-Up'
+                  : 'Series';
+            next.push({
+              id: `slot-task-${baseTs}-${idx}`,
+              day: sug.day,
+              specificDateISO: targetDate,
+              startTime: sug.startTime,
+              endTime: sug.endTime,
+              category: task.kind === 'missed' ? 'class' : 'self-study',
+              sessionKind: task.kind === 'missed' ? 'recording' : 'study',
+              subject: task.subject,
+              unitId: task.unitId,
+              title: totalDays === 1 ? task.title : `${task.title} · Session ${dayNum}`,
+              subtitle: `Session ${dayNum}/${totalDays} · ${kindLabel}`,
+              autoBlock: sug.autoBlock,
+              mode: 'online',
+              travelBeforeMins: 0,
+              travelAfterMins: 0,
+              plannedDurationMins: durMins,
+              linkedTaskId: task.id,
+              revisionStage: sug.revisionStage,
+              seriesDayIndex: dayNum,
+              seriesOrder: dayNum,
+            });
+          }
+        });
+        return next;
       });
-      setSlots((prev) => [...prev, ...newSlots]);
     },
     [resolveDateISOForSlotDay],
+  );
+
+  const handleUnscheduleSlot = useCallback((slotId: string) => {
+    setSlots((prev) =>
+      prev.map((s) => {
+        if (s.id !== slotId) return s;
+        const dur = Math.max(
+          15,
+          s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime),
+        );
+        return {
+          ...s,
+          isUnscheduled: true,
+          specificDateISO: undefined,
+          plannedDurationMins: dur,
+        };
+      }),
+    );
+  }, []);
+
+  const handleToggleQueuedSessionComplete = useCallback(
+    (slotId: string) => {
+      const target = slotsRef.current.find((s) => s.id === slotId);
+      if (!target) return;
+      const nextDone = !target.isCompleted;
+      const reward = computeSlotReward(target, missedItemsRef.current);
+      syncEntityReward(
+        `queued:${target.id}`,
+        nextDone,
+        reward.xp,
+        reward.cry,
+        `${target.title}`,
+      );
+      setSlots((prev) =>
+        prev.map((s) => (s.id === slotId ? { ...s, isCompleted: nextDone } : s)),
+      );
+    },
+    [syncEntityReward],
+  );
+
+  const handleLinkSlotToSeries = useCallback(
+    (slotId: string, seriesId: string | null) => {
+      const targetSlot = slotsRef.current.find((s) => s.id === slotId);
+      if (!targetSlot) return;
+      const prevSeriesId = targetSlot.linkedTaskId;
+
+      if (!seriesId) {
+        // Detach to standalone
+        setSlots((prev) => {
+          const updated = prev.map((s) =>
+            s.id === slotId
+              ? {
+                  ...s,
+                  linkedTaskId: undefined,
+                  seriesDayIndex: undefined,
+                  seriesOrder: undefined,
+                }
+              : s,
+          );
+          if (!prevSeriesId) return updated;
+          const remaining = updated
+            .filter((s) => s.linkedTaskId === prevSeriesId)
+            .sort((a, b) => (a.seriesOrder ?? a.seriesDayIndex ?? 999) - (b.seriesOrder ?? b.seriesDayIndex ?? 999));
+          const orderMap = new Map(remaining.map((s, idx) => [s.id, idx + 1]));
+          return updated.map((s) => {
+            const nextOrd = orderMap.get(s.id);
+            return nextOrd ? { ...s, seriesOrder: nextOrd, seriesDayIndex: nextOrd } : s;
+          });
+        });
+        if (prevSeriesId) {
+          const remainingCount = Math.max(
+            1,
+            slotsRef.current.filter((s) => s.linkedTaskId === prevSeriesId && s.id !== slotId).length,
+          );
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === prevSeriesId ? { ...t, plannedDays: remainingCount } : t,
+            ),
+          );
+        }
+        return;
+      }
+
+      const targetSeries = tasksRef.current.find((t) => t.id === seriesId);
+      if (!targetSeries) return;
+      const existingCount = slotsRef.current.filter(
+        (s) => s.linkedTaskId === seriesId && s.id !== slotId,
+      ).length;
+      const nextOrd = existingCount + 1;
+
+      setSlots((prev) =>
+        prev.map((s) =>
+          s.id === slotId
+            ? {
+                ...s,
+                linkedTaskId: seriesId,
+                seriesOrder: nextOrd,
+                seriesDayIndex: nextOrd,
+                unitId: s.unitId ?? targetSeries.unitId,
+              }
+            : s,
+        ),
+      );
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === seriesId
+            ? { ...t, plannedDays: Math.max(t.plannedDays ?? 1, nextOrd) }
+            : t,
+        ),
+      );
+    },
+    [],
   );
 
   const handleAddMissed = useCallback((item: MissedLessonItem) => {
@@ -2118,12 +2300,16 @@ export default function App() {
         openPlannerTask(slot.linkedTaskId);
         return;
       }
-      const dur = Math.max(30, getDurationMinutes(slot.startTime, slot.endTime));
-      const newTaskId = `series-from-slot-${Date.now()}`;
+      const dur = Math.max(
+        30,
+        slot.plannedDurationMins ?? getDurationMinutes(slot.startTime, slot.endTime),
+      );
+      const baseTs = Date.now();
+      const newTaskId = `series-from-slot-${baseTs}`;
       const mappedKind: StudyTask['kind'] =
         slot.taskKind === 'homework'
           ? 'homework'
-          : slot.taskKind === 'missed'
+          : slot.taskKind === 'missed' || slot.sessionKind === 'recording'
             ? 'missed'
             : 'task';
       const createdTask: StudyTask = {
@@ -2137,28 +2323,53 @@ export default function App() {
         defaultSessionMins: dur,
         deadlineISO: slot.deadlineISO,
         importance: slot.importance ?? 'medium',
-        checklist: (slot.checklist ?? []).map((item) => ({
-          ...item,
-          dayIndex: item.dayIndex ?? 1,
-        })),
-        notes: slot.notes ?? (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
+        checklist: [],
+        notes:
+          slot.notes ??
+          (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
         status: 'active',
         order: tasksRef.current.length,
         createdAtISO: getTodayISO(),
         autoBlockDefault: slot.autoBlock,
       };
+      const followUpSession: TimetableSlot = {
+        id: `session-${newTaskId}-d2`,
+        day: slot.day,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        category: slot.category,
+        sessionKind: slot.sessionKind ?? (slot.category === 'class' ? 'live' : 'study'),
+        subject: slot.subject,
+        unitId: slot.unitId,
+        title: `${slot.title} · Part 2`,
+        subtitle: 'Session 2/2',
+        autoBlock: slot.autoBlock,
+        mode: 'online',
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        linkedTaskId: newTaskId,
+        seriesDayIndex: 2,
+        seriesOrder: 2,
+        isUnscheduled: true,
+        plannedDurationMins: dur,
+        importance: slot.importance,
+        deadlineISO: slot.deadlineISO,
+      };
       setTasks((prev) => [...prev, createdTask]);
-      setSlots((prev) =>
-        prev.map((s) =>
+      setSlots((prev) => [
+        ...prev.map((s) =>
           s.id === slot.id
             ? {
                 ...s,
                 linkedTaskId: newTaskId,
                 seriesDayIndex: 1,
+                seriesOrder: 1,
+                plannedDurationMins: dur,
               }
             : s,
         ),
-      );
+        followUpSession,
+      ]);
       openPlannerTask(newTaskId);
     },
     [openPlannerTask],
@@ -3347,12 +3558,17 @@ export default function App() {
   const handleGoToPapers = useCallback(() => handleSelectTab('papers'), [handleSelectTab]);
   const handleClearFocusedTask = useCallback(() => setFocusedTaskId(null), []);
   const handleToggleLinkedSlotComplete = useCallback(
-    (slot: TimetableSlot) =>
+    (slot: TimetableSlot) => {
+      if (slot.isUnscheduled) {
+        handleToggleQueuedSessionComplete(slot.id);
+        return;
+      }
       handleToggleSlotComplete(
         slot.specificDateISO ?? resolveDateISOForSlotDay(slot.day),
         slot.id,
-      ),
-    [handleToggleSlotComplete, resolveDateISOForSlotDay],
+      );
+    },
+    [handleToggleQueuedSessionComplete, handleToggleSlotComplete, resolveDateISOForSlotDay],
   );
   const handleMarkLinkedSlotIncomplete = useCallback(
     (slot: TimetableSlot, partialMins: number) =>
@@ -3673,12 +3889,29 @@ export default function App() {
               pendingMissedCount={pendingMissedCount}
               unreviewedPapersCount={unreviewedPapersCount}
               onToggleSlotComplete={handleToggleSlotComplete}
+              onToggleQueuedSessionComplete={handleToggleQueuedSessionComplete}
               onMarkSlotIncomplete={handleMarkSlotIncomplete}
               onUpdateSlot={handleUpdateSlot}
               onDeleteSlot={handleDeleteSlot}
+              onUnscheduleSlot={handleUnscheduleSlot}
+              onLinkSlotToSeries={handleLinkSlotToSeries}
               onToggleTaskComplete={handleToggleTaskComplete}
               onUpdateTask={handleUpdateTask}
               onConvertSlotToSeries={handleConvertSlotToSeries}
+              onRequestSlotPicker={handleRequestSlotPicker}
+              onScheduleStandaloneSlot={(session, sug) => {
+                const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
+                handleUpdateSlot({
+                  ...session,
+                  isUnscheduled: false,
+                  day: sug.day,
+                  specificDateISO: targetDate,
+                  startTime: sug.startTime,
+                  endTime: sug.endTime,
+                  autoBlock: sug.autoBlock,
+                  plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
+                });
+              }}
               onToggleMissedCovered={handleToggleMissedCovered}
               onQuickAddSlot={handleAddSlot}
               onQuickAddTask={handleAddTask}
@@ -3716,6 +3949,8 @@ export default function App() {
               onAddSlot={handleAddSlot}
               onUpdateSlot={handleUpdateSlot}
               onDeleteSlot={handleDeleteSlot}
+              onUnscheduleSlot={handleUnscheduleSlot}
+              onLinkSlotToSeries={handleLinkSlotToSeries}
               onSkipSlotForDate={handleSkipSlotForDate}
               onRestoreSkippedSlotForDate={handleRestoreSkippedSlotForDate}
               onMoveRecurringSlotOneWeekOnly={handleMoveRecurringSlotOneWeekOnly}
@@ -3745,6 +3980,11 @@ export default function App() {
               onUpdateTask={handleUpdateTask}
               onDeleteTask={handleDeleteTask}
               onReorderTasks={handleReorderTasks}
+              onAddSlot={handleAddSlot}
+              onUpdateSlot={handleUpdateSlot}
+              onDeleteSlot={handleDeleteSlot}
+              onUnscheduleSlot={handleUnscheduleSlot}
+              onLinkSlotToSeries={handleLinkSlotToSeries}
               onApproveSuggestedSlot={handleApproveSuggestedSlot}
               onApproveSuggestedSlotsBatch={handleApproveSuggestedSlotsBatch}
               onRequestSlotPicker={handleRequestSlotPicker}

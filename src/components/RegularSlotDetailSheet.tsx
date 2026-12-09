@@ -1,7 +1,9 @@
 import {
   Calendar,
+  CalendarPlus,
   Check,
   Clock,
+  Inbox,
   Layers,
   Lock,
   Plus,
@@ -12,16 +14,24 @@ import {
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
+  CLASS_SESSION_KINDS,
   findSyllabusUnit,
+  formatSessionKindLabel,
   getSlotVisualMeta,
   IMPORTANCE_META,
   isSchoolSlot,
+  resolveSlotSessionKind,
+  SELF_STUDY_SESSION_KINDS,
+  SESSION_KIND_META,
   SUBJECT_META,
   SYLLABUS_UNITS,
 } from '../data/previewData';
 import {
   RegularSlotKind,
+  SessionKind,
+  SlotCategory,
   StudyChecklistItem,
+  StudyTask,
   SubjectId,
   TaskImportance,
   TimetableSlot,
@@ -35,6 +45,7 @@ import { CrystalSheet, LiquidSwitch } from './FluidControls';
 interface RegularSlotDetailSheetProps {
   slot: TimetableSlot | null;
   allSlots: TimetableSlot[];
+  tasks?: StudyTask[];
   dateISO: string;
   isCompleted: boolean;
   xpReward: number;
@@ -42,6 +53,9 @@ interface RegularSlotDetailSheetProps {
   onToggleComplete: () => void;
   onUpdateSlot: (updated: TimetableSlot) => void;
   onDeleteSlot?: (slotId: string) => void;
+  onUnscheduleSlot?: (slotId: string) => void;
+  onLinkSlotToSeries?: (slotId: string, seriesId: string | null) => void;
+  onScheduleSlot?: (slot: TimetableSlot) => void;
   onConvertToSeries?: (slot: TimetableSlot) => void;
   onOpenTimetable?: () => void;
 }
@@ -53,9 +67,12 @@ const TASK_KIND_OPTIONS: { id: RegularSlotKind; label: string }[] = [
   { id: 'missed', label: 'Missed' },
 ];
 
+const PLAYBACK_SPEEDS: Array<1 | 1.25 | 1.5 | 2> = [1, 1.25, 1.5, 2];
+
 export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
   slot,
   allSlots,
+  tasks = [],
   dateISO,
   isCompleted,
   xpReward,
@@ -63,6 +80,9 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
   onToggleComplete,
   onUpdateSlot,
   onDeleteSlot,
+  onUnscheduleSlot,
+  onLinkSlotToSeries,
+  onScheduleSlot,
   onConvertToSeries,
   onOpenTimetable,
 }: RegularSlotDetailSheetProps) {
@@ -70,7 +90,11 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
 
   const [titleDraft, setTitleDraft] = useState('');
   const [subjectDraft, setSubjectDraft] = useState<SubjectId>('biology');
+  const [categoryDraft, setCategoryDraft] = useState<SlotCategory>('self-study');
+  const [sessionKindDraft, setSessionKindDraft] = useState<SessionKind>('study');
+  const [playbackSpeedDraft, setPlaybackSpeedDraft] = useState<1 | 1.25 | 1.5 | 2>(1.5);
   const [taskKindDraft, setTaskKindDraft] = useState<RegularSlotKind>('general');
+  const [seriesIdDraft, setSeriesIdDraft] = useState('');
   const [unitIdDraft, setUnitIdDraft] = useState('');
   const [sourceClassIdDraft, setSourceClassIdDraft] = useState('');
   const [importanceDraft, setImportanceDraft] = useState<TaskImportance>('medium');
@@ -82,9 +106,14 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
 
   useEffect(() => {
     if (!slot) return;
+    const resolvedKind = resolveSlotSessionKind(slot);
     setTitleDraft(slot.title);
     setSubjectDraft(slot.subject);
+    setCategoryDraft(slot.category);
+    setSessionKindDraft(resolvedKind);
+    setPlaybackSpeedDraft(slot.playbackSpeed ?? 1.5);
     setTaskKindDraft(slot.taskKind ?? 'general');
+    setSeriesIdDraft(slot.linkedTaskId ?? '');
     setUnitIdDraft(slot.unitId ?? '');
     setSourceClassIdDraft(slot.sourceClassSlotId ?? '');
     setImportanceDraft(slot.importance ?? 'medium');
@@ -108,7 +137,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
       label: string;
     }> = [];
     for (const s of allSlots) {
-      if (s.category !== 'class' || isSchoolSlot(s)) continue;
+      if (s.category !== 'class' || isSchoolSlot(s) || s.isUnscheduled) continue;
       const key = `${s.subject}::${s.title}::${s.day}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -123,15 +152,32 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
     return list;
   }, [allSlots]);
 
+  const activeSeriesOptions = useMemo(
+    () => tasks.filter((t) => t.status === 'active' || t.id === slot?.linkedTaskId),
+    [tasks, slot?.linkedTaskId],
+  );
+
   if (!slot) return null;
 
   const isSchool = isSchoolSlot(slot);
-  const isClass = slot.category === 'class';
-  const visual = getSlotVisualMeta({ ...slot, subject: isClass ? slot.subject : subjectDraft });
-  const durationMins = getDurationMinutes(slot.startTime, slot.endTime);
+  const isQueued = Boolean(slot.isUnscheduled);
+  const visual = getSlotVisualMeta({ ...slot, subject: isSchool ? slot.subject : subjectDraft });
+  const durationMins = isQueued
+    ? slot.plannedDurationMins ?? 60
+    : getDurationMinutes(slot.startTime, slot.endTime);
   const checklist = slot.checklist ?? [];
   const doneCount = checklist.filter((c) => c.done).length;
   const pct = checklist.length > 0 ? Math.round((doneCount / checklist.length) * 100) : 0;
+
+  const linkedSeries = tasks.find((t) => t.id === (seriesIdDraft || slot.linkedTaskId));
+  const seriesOrder = slot.seriesOrder ?? slot.seriesDayIndex;
+  const seriesTotal = linkedSeries
+    ? Math.max(
+        1,
+        allSlots.filter((s) => s.linkedTaskId === linkedSeries.id).length,
+        linkedSeries.plannedDays ?? 1,
+      )
+    : undefined;
 
   const handleToggleItem = (itemId: string) => {
     haptics.tick();
@@ -172,7 +218,6 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
     if (checklist.length === 0) return;
     haptics.tap();
     const base = Date.now();
-    // Regenerate IDs so weekly slots keep previously earned XP and are ready for a new week
     const resetList = checklist.map((c, idx) => ({
       id: `chk-${base}-${idx}`,
       text: c.text,
@@ -188,41 +233,59 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
     haptics.success();
     const unitObj = findSyllabusUnit(unitIdDraft);
     const cleanTitle = titleDraft.trim();
-    const fallbackTitle = isClass
+    const fallbackTitle = isSchool
       ? slot.title
       : unitObj
         ? `${unitObj.code}: ${unitObj.title}`
-        : `Self-Study · ${SUBJECT_META[subjectDraft].short}`;
+        : `${SESSION_KIND_META[sessionKindDraft].label} · ${SUBJECT_META[subjectDraft].short}`;
     const cleanNotes = notesDraft.trim();
-    const typeSubtitle =
-      taskKindDraft === 'homework'
-        ? 'Homework'
-        : taskKindDraft === 'unit-covering'
-          ? unitObj
-            ? `${unitObj.code} · ${unitObj.title}`
-            : 'Unit Covering'
-          : taskKindDraft === 'missed'
-            ? 'Missed Catch-Up'
-            : unitObj
-              ? `${unitObj.code} · ${unitObj.title}`
-              : 'Focused revision block';
-
-    onUpdateSlot({
-      ...slot,
-      subject: isClass ? slot.subject : subjectDraft,
-      title: isClass ? slot.title : cleanTitle || fallbackTitle,
-      subtitle: isClass ? slot.subtitle : cleanNotes || typeSubtitle,
-      notes: cleanNotes || undefined,
-      unitId: isSchool ? undefined : unitIdDraft || undefined,
-      taskKind: isClass ? undefined : taskKindDraft,
-      sourceClassSlotId:
-        !isClass && taskKindDraft === 'homework' && sourceClassIdDraft
-          ? sourceClassIdDraft
-          : undefined,
-      importance: isSchool ? undefined : importanceDraft,
-      deadlineISO: isSchool ? undefined : deadlineDraft || undefined,
-      autoBlock: isSchool ? false : autoBlockDraft,
+    const kindLabel = formatSessionKindLabel({
+      category: categoryDraft,
+      sessionKind: sessionKindDraft,
+      playbackSpeed: sessionKindDraft === 'recording' ? playbackSpeedDraft : undefined,
+      title: cleanTitle || fallbackTitle,
+      subtitle: slot.subtitle,
+      linkedMissedId: slot.linkedMissedId,
+      isSchool,
+      classPresetId: slot.classPresetId,
     });
+
+    const updatedSlot: TimetableSlot = isSchool
+      ? {
+          ...slot,
+          notes: cleanNotes || undefined,
+          autoBlock: false,
+        }
+      : {
+          ...slot,
+          subject: subjectDraft,
+          category: categoryDraft,
+          sessionKind: sessionKindDraft,
+          playbackSpeed: sessionKindDraft === 'recording' ? playbackSpeedDraft : undefined,
+          title: cleanTitle || fallbackTitle,
+          subtitle:
+            cleanNotes ||
+            (unitObj ? `${unitObj.code} · ${unitObj.title}` : kindLabel),
+          notes: cleanNotes || undefined,
+          unitId: unitIdDraft || undefined,
+          taskKind: categoryDraft === 'self-study' ? taskKindDraft : undefined,
+          sourceClassSlotId:
+            categoryDraft === 'self-study' &&
+            taskKindDraft === 'homework' &&
+            sourceClassIdDraft
+              ? sourceClassIdDraft
+              : undefined,
+          importance: importanceDraft,
+          deadlineISO: deadlineDraft || undefined,
+          autoBlock: autoBlockDraft,
+        };
+
+    onUpdateSlot(updatedSlot);
+
+    if (!isSchool && onLinkSlotToSeries && seriesIdDraft !== (slot.linkedTaskId ?? '')) {
+      onLinkSlotToSeries(slot.id, seriesIdDraft || null);
+    }
+
     onClose();
   };
 
@@ -232,7 +295,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
       onClose={onClose}
       maxWidthClass="max-w-lg"
       footer={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onDeleteSlot && !confirmDelete && (
             <button
               type="button"
@@ -240,7 +303,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                 haptics.tap();
                 setConfirmDelete(true);
               }}
-              aria-label="Delete slot"
+              aria-label="Delete session"
               className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center justify-center rounded-full px-4 text-xs font-semibold text-orange-600 dark:text-orange-300"
             >
               <Trash2 className="h-4 w-4" />
@@ -254,12 +317,27 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                 onDeleteSlot(slot.id);
                 onClose();
               }}
-              className="min-h-[46px] rounded-full bg-rose-600 px-4 text-xs font-semibold text-white"
+              className="min-h-[46px] rounded-full bg-rose-600 px-4 text-xs font-semibold text-white whitespace-nowrap"
             >
               Confirm Delete
             </button>
           )}
-          {!isClass && !slot.linkedTaskId && onConvertToSeries && (
+          {!isQueued && !isSchool && onUnscheduleSlot && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onUnscheduleSlot(slot.id);
+                onClose();
+              }}
+              title="Move back to Queued without losing its name or checkboxes"
+              className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-sky-700 dark:text-cyan-300 whitespace-nowrap"
+            >
+              <Inbox className="h-3.5 w-3.5" />
+              <span>Unschedule</span>
+            </button>
+          )}
+          {!isSchool && !slot.linkedTaskId && !seriesIdDraft && onConvertToSeries && (
             <button
               type="button"
               onClick={() => {
@@ -267,7 +345,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                 onConvertToSeries(slot);
                 onClose();
               }}
-              title="Turn into a multi-day Study Series in Planner"
+              title="Convert this Session into a connected Series"
               className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
             >
               <Layers className="h-3.5 w-3.5" />
@@ -277,9 +355,9 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           <button
             type="button"
             onClick={handleSaveMetadata}
-            className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
+            className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500 whitespace-nowrap"
           >
-            Save & Close
+            Save &amp; Close
           </button>
         </div>
       }
@@ -290,38 +368,61 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className={`font-bold ${visual.text}`}>{visual.name}</span>
             <span className="opacity-45">·</span>
-            <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
-              {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)} (
-              {formatDuration(durationMins)})
+            <span className="font-semibold text-[#0B234A]/80 dark:text-sky-200/85">
+              {isSchool
+                ? 'School'
+                : `${SESSION_KIND_META[sessionKindDraft].label}${
+                    sessionKindDraft === 'recording' && playbackSpeedDraft !== 1
+                      ? ` ${playbackSpeedDraft}×`
+                      : ''
+                  }`}
             </span>
             <span className="opacity-45">·</span>
-            <span className="font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
-              {slot.specificDateISO ? formatShortDateISO(slot.specificDateISO) : `Weekly ${slot.day}`}
-            </span>
+            {isQueued ? (
+              <span className="tabular-nums font-semibold text-sky-700 dark:text-cyan-300">
+                Queued · {formatDuration(durationMins)}
+              </span>
+            ) : (
+              <>
+                <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
+                  {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)} (
+                  {formatDuration(durationMins)})
+                </span>
+                <span className="opacity-45">·</span>
+                <span className="font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                  {slot.specificDateISO ? formatShortDateISO(slot.specificDateISO) : `Weekly ${slot.day}`}
+                </span>
+              </>
+            )}
           </div>
           <h2 className="mt-1 truncate text-lg font-bold text-[#07142B] dark:text-white">
             {titleDraft || slot.title}
           </h2>
+          {linkedSeries && (
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
+              {linkedSeries.title} · S{seriesOrder ?? 1}/{seriesTotal ?? 1}
+            </p>
+          )}
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close slot details"
+          aria-label="Close session details"
           className="ios-glass-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Complete Toggle + Open Timetable */}
-      <div className="mt-3 flex items-center gap-2">
+      {/* Complete Toggle + Schedule / Open Timetable */}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => {
             haptics.success();
             onToggleComplete();
           }}
-          className={`flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full px-4 text-xs font-bold transition-colors ${
+          className={`flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full px-4 text-xs font-bold transition-colors whitespace-nowrap ${
             isCompleted
               ? 'bg-emerald-600 text-white shadow-sm'
               : 'ios-glass-control border border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
@@ -330,11 +431,29 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           <Check className="h-4 w-4 stroke-[2.5]" />
           <span>
             {isCompleted
-              ? `Completed ✓ (${formatShortDateISO(dateISO)})`
+              ? isQueued
+                ? 'Completed ✓'
+                : `Completed ✓ (${formatShortDateISO(dateISO)})`
               : `Mark Complete (+${xpReward} XP)`}
           </span>
         </button>
-        {onOpenTimetable && (
+
+        {isQueued && onScheduleSlot && (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tick();
+              onClose();
+              onScheduleSlot(slot);
+            }}
+            className="ios-glass-control inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            <span>Schedule</span>
+          </button>
+        )}
+
+        {!isQueued && onOpenTimetable && (
           <button
             type="button"
             onClick={() => {
@@ -342,7 +461,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               onClose();
               onOpenTimetable();
             }}
-            className="ios-glass-control inline-flex min-h-[42px] items-center gap-1 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300"
+            className="ios-glass-control inline-flex min-h-[42px] items-center gap-1 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
           >
             <Clock className="h-3.5 w-3.5" />
             <span>Timetable</span>
@@ -355,7 +474,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-bold text-[#07142B] dark:text-white">
-              {isClass ? 'Class Checklist (Optional)' : 'Task Checkboxes'}
+              Session Checkboxes
             </h3>
             <p className="tabular-nums text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
               {checklist.length === 0
@@ -368,7 +487,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               type="button"
               onClick={handleResetChecks}
               title="Uncheck all items manually (keeps past XP)"
-              className="ios-glass-control tactile-press inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-blue-700 dark:text-cyan-300"
+              className="ios-glass-control tactile-press inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold text-blue-700 dark:text-cyan-300 whitespace-nowrap"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset Checks</span>
@@ -441,8 +560,8 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               }
             }}
             placeholder={
-              isClass
-                ? 'e.g., Bring 2023 MCQ tute, revise notes...'
+              categoryDraft === 'class'
+                ? 'e.g., Bring tute, watch part 1, revise notes...'
                 : 'Add checkbox item (e.g., Q10–Q20, essay, revise)...'
             }
             className="ios-glass-control min-h-[42px] flex-1 rounded-full px-3.5 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
@@ -451,7 +570,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
             type="button"
             onClick={handleAddItem}
             disabled={!newCheckText.trim()}
-            className="inline-flex min-h-[42px] items-center gap-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white transition-transform duration-100 active:scale-95 disabled:opacity-40 dark:bg-blue-500"
+            className="inline-flex min-h-[42px] items-center gap-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white transition-transform duration-100 active:scale-95 disabled:opacity-40 dark:bg-blue-500 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add</span>
@@ -461,24 +580,24 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
 
       {/* Metadata Editor */}
       <div className="mt-4 space-y-3">
-        {!isClass && (
+        {!isSchool && (
           <>
             <div>
               <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Slot Name
+                Session Name
               </label>
               <input
                 type="text"
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
-                placeholder="e.g., Mechanics Past Paper, Unit 4 Flashcards..."
+                placeholder="e.g., Organic Lec 04, Mechanics Essay Q1–5..."
                 className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Subject / Category
+                Subject
               </label>
               <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
                 {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
@@ -508,63 +627,219 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               </div>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Task Type
-              </label>
-              <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
-                {TASK_KIND_OPTIONS.map((opt) => {
-                  const active = taskKindDraft === opt.id;
+            {/* Two-Tier Session Category */}
+            <div className="ios-glass-control space-y-2 rounded-[22px] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Session Category
+                </span>
+                <span className="text-[11px] font-bold text-[#07142B] dark:text-white">
+                  {categoryDraft === 'class' ? 'Class Track' : 'Self-Study Track'}
+                </span>
+              </div>
+
+              <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
+                {(['class', 'self-study'] as const).map((tier) => {
+                  const active = categoryDraft === tier;
                   return (
                     <button
-                      key={opt.id}
+                      key={tier}
                       type="button"
                       onClick={() => {
                         haptics.tick();
-                        setTaskKindDraft(opt.id);
+                        setCategoryDraft(tier);
+                        if (tier === 'class' && SESSION_KIND_META[sessionKindDraft].category !== 'class') {
+                          setSessionKindDraft('live');
+                        } else if (
+                          tier === 'self-study' &&
+                          SESSION_KIND_META[sessionKindDraft].category !== 'self-study'
+                        ) {
+                          setSessionKindDraft('study');
+                        }
                       }}
-                      className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                         active
-                          ? opt.id === 'homework'
-                            ? 'bg-amber-500 text-white shadow-sm'
-                            : opt.id === 'missed'
-                              ? 'bg-orange-500 text-white shadow-sm'
-                              : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                          ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                           : 'text-[#0B234A]/75 dark:text-sky-200/80'
                       }`}
                     >
-                      {opt.id === 'unit-covering' ? 'Unit' : opt.label}
+                      {tier === 'class' ? 'Class' : 'Self-Study'}
                     </button>
                   );
                 })}
               </div>
+
+              {categoryDraft === 'class' ? (
+                <div className="space-y-2">
+                  <div className="ios-glass-control grid grid-cols-3 gap-1 rounded-full p-1">
+                    {CLASS_SESSION_KINDS.map((kindId) => {
+                      const meta = SESSION_KIND_META[kindId];
+                      const active = sessionKindDraft === kindId;
+                      return (
+                        <button
+                          key={kindId}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setSessionKindDraft(kindId);
+                          }}
+                          className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? meta.pillActive
+                              : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                          }`}
+                        >
+                          {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {sessionKindDraft === 'recording' && (
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                        Playback Speed
+                      </span>
+                      <div className="flex gap-1">
+                        {PLAYBACK_SPEEDS.map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => {
+                              haptics.tick();
+                              setPlaybackSpeedDraft(spd);
+                            }}
+                            className={`tabular-nums min-h-[28px] rounded-full px-2.5 text-[11px] font-semibold ${
+                              playbackSpeedDraft === spd
+                                ? 'bg-sky-600 text-white dark:bg-cyan-500'
+                                : 'ios-glass-control'
+                            }`}
+                          >
+                            {spd}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
+                  {SELF_STUDY_SESSION_KINDS.map((kindId) => {
+                    const meta = SESSION_KIND_META[kindId];
+                    const active = sessionKindDraft === kindId;
+                    return (
+                      <button
+                        key={kindId}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setSessionKindDraft(kindId);
+                        }}
+                        className={`min-h-[34px] rounded-full px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? meta.pillActive
+                            : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {taskKindDraft === 'homework' && classOptions.length > 0 && (
+            {categoryDraft === 'self-study' && (
               <div>
                 <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                  From Class (Optional)
+                  Focus Tag (Optional)
+                </label>
+                <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                  {TASK_KIND_OPTIONS.map((opt) => {
+                    const active = taskKindDraft === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          setTaskKindDraft(opt.id);
+                        }}
+                        className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? opt.id === 'homework'
+                              ? 'bg-amber-500 text-white shadow-sm'
+                              : opt.id === 'missed'
+                                ? 'bg-orange-500 text-white shadow-sm'
+                                : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                            : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                        }`}
+                      >
+                        {opt.id === 'unit-covering' ? 'Unit' : opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {categoryDraft === 'self-study' &&
+              taskKindDraft === 'homework' &&
+              classOptions.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    From Class (Optional)
+                  </label>
+                  <select
+                    value={sourceClassIdDraft}
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      setSourceClassIdDraft(cid);
+                      const picked = classOptions.find((c) => c.id === cid);
+                      if (picked) setSubjectDraft(picked.subject);
+                    }}
+                    className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                  >
+                    <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                      Any / General Homework
+                    </option>
+                    {classOptions.map((c) => (
+                      <option
+                        key={c.id}
+                        value={c.id}
+                        className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                      >
+                        {SUBJECT_META[c.subject].short} · {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+            {/* Series Membership */}
+            {onLinkSlotToSeries && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Series Connection
                 </label>
                 <select
-                  value={sourceClassIdDraft}
+                  value={seriesIdDraft}
                   onChange={(e) => {
-                    const cid = e.target.value;
-                    setSourceClassIdDraft(cid);
-                    const picked = classOptions.find((c) => c.id === cid);
-                    if (picked) setSubjectDraft(picked.subject);
+                    haptics.tick();
+                    setSeriesIdDraft(e.target.value);
                   }}
                   className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
                 >
                   <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
-                    Any / General Homework
+                    Standalone Session (Not in a Series)
                   </option>
-                  {classOptions.map((c) => (
+                  {activeSeriesOptions.map((s) => (
                     <option
-                      key={c.id}
-                      value={c.id}
+                      key={s.id}
+                      value={s.id}
                       className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
                     >
-                      {SUBJECT_META[c.subject].short} · {c.label}
+                      Series · {s.title} ({SUBJECT_META[s.subject].short})
                     </option>
                   ))}
                 </select>
@@ -573,8 +848,8 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           </>
         )}
 
-        {/* Select a Syllabus Unit (Self-Study Bio/Phy/Chem, or Class slots optional link) */}
-        {!isSchool && SYLLABUS_UNITS[isClass ? slot.subject : subjectDraft].length > 0 && (
+        {/* Select a Syllabus Unit */}
+        {!isSchool && SYLLABUS_UNITS[subjectDraft].length > 0 && (
           <div>
             <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
               Select a Unit (Optional)
@@ -586,8 +861,9 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                 setUnitIdDraft(val);
                 if (
                   val &&
-                  !isClass &&
-                  (!titleDraft.trim() || titleDraft.startsWith('Self-Study · '))
+                  (!titleDraft.trim() ||
+                    titleDraft.startsWith('Self-Study · ') ||
+                    titleDraft.startsWith('Study · '))
                 ) {
                   const u = findSyllabusUnit(val);
                   if (u) setTitleDraft(`${u.code}: ${u.title}`);
@@ -598,7 +874,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
                 General / No Specific Unit
               </option>
-              {SYLLABUS_UNITS[isClass ? slot.subject : subjectDraft].map((u) => (
+              {SYLLABUS_UNITS[subjectDraft].map((u) => (
                 <option
                   key={u.id}
                   value={u.id}
@@ -611,72 +887,69 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           </div>
         )}
 
-        {!isClass && (
-          <>
-            {/* Priority & Optional Deadline */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                  Priority
-                </label>
-                <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
-                  {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
-                    <button
-                      key={imp}
-                      type="button"
-                      onClick={() => {
-                        haptics.tick();
-                        setImportanceDraft(imp);
-                      }}
-                      className={`min-h-[32px] rounded-full text-[10.5px] font-semibold transition-colors ${
-                        importanceDraft === imp
-                          ? IMPORTANCE_META[imp].activeClass
-                          : IMPORTANCE_META[imp].text
-                      }`}
-                    >
-                      {IMPORTANCE_META[imp].short}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                    Deadline (Optional)
-                  </label>
-                  {deadlineDraft && (
-                    <button
-                      type="button"
-                      onClick={() => setDeadlineDraft('')}
-                      className="text-[10.5px] font-semibold text-orange-600 dark:text-orange-300"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div className="ios-glass-control mt-1 flex min-h-[40px] items-center justify-between gap-2 rounded-full px-3">
-                  <Calendar className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-300" />
-                  <input
-                    type="date"
-                    value={deadlineDraft}
-                    min={todayISO}
-                    onChange={(e) => setDeadlineDraft(e.target.value)}
-                    className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
-                  />
-                  {!deadlineDraft && (
-                    <button
-                      type="button"
-                      onClick={() => setDeadlineDraft(addDaysISO(todayISO, 1))}
-                      className="shrink-0 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
-                    >
-                      +1d
-                    </button>
-                  )}
-                </div>
+        {!isSchool && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Priority
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
+                {(['low', 'medium', 'high', 'urgent'] as TaskImportance[]).map((imp) => (
+                  <button
+                    key={imp}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setImportanceDraft(imp);
+                    }}
+                    className={`min-h-[32px] rounded-full text-[10.5px] font-semibold transition-colors ${
+                      importanceDraft === imp
+                        ? IMPORTANCE_META[imp].activeClass
+                        : IMPORTANCE_META[imp].text
+                    }`}
+                  >
+                    {IMPORTANCE_META[imp].short}
+                  </button>
+                ))}
               </div>
             </div>
-          </>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Deadline (Optional)
+                </label>
+                {deadlineDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setDeadlineDraft('')}
+                    className="text-[10.5px] font-semibold text-orange-600 dark:text-orange-300"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="ios-glass-control mt-1 flex min-h-[40px] items-center justify-between gap-2 rounded-full px-3">
+                <Calendar className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-300" />
+                <input
+                  type="date"
+                  value={deadlineDraft}
+                  min={todayISO}
+                  onChange={(e) => setDeadlineDraft(e.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                />
+                {!deadlineDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setDeadlineDraft(addDaysISO(todayISO, 1))}
+                    className="shrink-0 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
+                  >
+                    +1d
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
         <div>

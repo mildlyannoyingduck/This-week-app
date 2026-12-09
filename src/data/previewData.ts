@@ -2,6 +2,8 @@ import {
   ClassPreset,
   CoreSubjectId,
   DayOfWeek,
+  SessionKind,
+  SlotCategory,
   SubjectId,
   SyllabusUnit,
   TaskImportance,
@@ -178,6 +180,106 @@ export function getSlotCheckStyle(
       : slot.subject === 'chemistry'
         ? 'border-sky-600/70 bg-white/80 dark:border-cyan-400/75 dark:bg-cyan-950/50'
         : 'border-violet-600/70 bg-white/80 dark:border-violet-400/75 dark:bg-violet-950/50';
+}
+
+export const CLASS_SESSION_KINDS: SessionKind[] = ['live', 'recording', 'discussion'];
+export const SELF_STUDY_SESSION_KINDS: SessionKind[] = ['study', 'questions'];
+
+export const SESSION_KIND_META: Record<
+  SessionKind,
+  {
+    id: SessionKind;
+    category: SlotCategory;
+    label: string;
+    short: string;
+    description: string;
+    pillActive: string;
+    badgeText: string;
+  }
+> = {
+  live: {
+    id: 'live',
+    category: 'class',
+    label: 'Live Class',
+    short: 'Live',
+    description: 'Live online or physical class session',
+    pillActive: 'bg-blue-600 text-white shadow-sm dark:bg-blue-500',
+    badgeText: 'text-blue-700 dark:text-cyan-300',
+  },
+  recording: {
+    id: 'recording',
+    category: 'class',
+    label: 'Recording',
+    short: 'Rec',
+    description: 'Recorded class replay with speed control',
+    pillActive: 'bg-sky-600 text-white shadow-sm dark:bg-cyan-500',
+    badgeText: 'text-sky-700 dark:text-cyan-300',
+  },
+  discussion: {
+    id: 'discussion',
+    category: 'class',
+    label: 'Discussion',
+    short: 'Discuss',
+    description: 'Paper discussion, tute review, or Q&A',
+    pillActive: 'bg-violet-600 text-white shadow-sm dark:bg-violet-500',
+    badgeText: 'text-violet-700 dark:text-violet-300',
+  },
+  study: {
+    id: 'study',
+    category: 'self-study',
+    label: 'Study',
+    short: 'Study',
+    description: 'Concept notes, theory mastery, and active recall',
+    pillActive: 'bg-emerald-600 text-white shadow-sm dark:bg-emerald-500',
+    badgeText: 'text-emerald-700 dark:text-emerald-300',
+  },
+  questions: {
+    id: 'questions',
+    category: 'self-study',
+    label: 'Questions',
+    short: 'Questions',
+    description: 'Past paper drills, essays, and problem sets',
+    pillActive: 'bg-amber-500 text-white shadow-sm dark:bg-amber-500',
+    badgeText: 'text-amber-700 dark:text-amber-300',
+  },
+};
+
+export function resolveSlotSessionKind(
+  slot: Pick<TimetableSlot, 'category' | 'sessionKind' | 'title' | 'subtitle' | 'linkedMissedId'>,
+): SessionKind {
+  if (slot.sessionKind && SESSION_KIND_META[slot.sessionKind]) {
+    return slot.sessionKind;
+  }
+  const lowTitle = (slot.title ?? '').toLowerCase();
+  const lowSub = (slot.subtitle ?? '').toLowerCase();
+  if (slot.category === 'class') {
+    if (lowTitle.includes('discussion') || lowSub.includes('discussion')) return 'discussion';
+    if (lowTitle.includes('rec') || lowSub.includes('recording') || slot.linkedMissedId) {
+      return 'recording';
+    }
+    return 'live';
+  }
+  if (lowTitle.includes('question') || lowTitle.includes('paper') || lowTitle.includes('mcq')) {
+    return 'questions';
+  }
+  return 'study';
+}
+
+export function formatSessionKindLabel(
+  slot: Pick<
+    TimetableSlot,
+    'category' | 'sessionKind' | 'playbackSpeed' | 'title' | 'subtitle' | 'linkedMissedId' | 'isSchool' | 'classPresetId'
+  >,
+): string {
+  if (isSchoolSlot(slot)) return 'School';
+  const kind = resolveSlotSessionKind(slot);
+  const meta = SESSION_KIND_META[kind];
+  const prefix = meta.category === 'class' ? 'Class' : 'Self-Study';
+  const speedSuffix =
+    kind === 'recording' && slot.playbackSpeed && slot.playbackSpeed !== 1
+      ? ` ${slot.playbackSpeed}×`
+      : '';
+  return `${prefix} · ${meta.label}${speedSuffix}`;
 }
 
 export const SUGGEST_SESSION_CHIPS = [30, 45, 60, 90, 120, 180];

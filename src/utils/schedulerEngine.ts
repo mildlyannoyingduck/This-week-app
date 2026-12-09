@@ -76,6 +76,9 @@ export function isSlotActiveOnDate(
   fridayResolver: FridayWeekResolver = 'bio-week',
   dateISO: string = getTodayISO(),
 ): boolean {
+  if (slot.isUnscheduled) {
+    return false;
+  }
   if (slot.specificDateISO) {
     return slot.specificDateISO === dateISO;
   }
@@ -102,6 +105,9 @@ export function getActiveSlotsForSchedule(
 ): TimetableSlot[] {
   const dow = getDayOfWeek(parseISODateLocal(dateISO));
   return slots.filter((slot) => {
+    if (slot.isUnscheduled) {
+      return false;
+    }
     if (slot.specificDateISO) {
       return slot.specificDateISO === dateISO;
     }
@@ -136,6 +142,7 @@ export function getActiveSlotsForWeek(
 
   for (const wd of weekDays) {
     for (const slot of slots) {
+      if (slot.isUnscheduled) continue;
       const targetDay = slot.specificDateISO
         ? getDayOfWeek(parseISODateLocal(slot.specificDateISO))
         : slot.day;
@@ -178,7 +185,7 @@ export function computePhysicalTravelVisuals(
   day: DayOfWeek,
 ): Record<string, SlotTravelVisual> {
   const physicalSlots = slots
-    .filter((s) => s.day === day && s.mode === 'physical')
+    .filter((s) => !s.isUnscheduled && s.day === day && s.mode === 'physical')
     .sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
 
   const visuals: Record<string, SlotTravelVisual> = {};
@@ -216,7 +223,7 @@ export function getDayBusyIntervals(
   day: DayOfWeek,
   extraBusy: BusyInterval[] = [],
 ): BusyInterval[] {
-  const daySlots = slots.filter((s) => s.day === day);
+  const daySlots = slots.filter((s) => !s.isUnscheduled && s.day === day);
   const travelVisuals = computePhysicalTravelVisuals(slots, day);
   const raw: BusyInterval[] = [...extraBusy];
 
@@ -315,7 +322,7 @@ function findDayCandidates(options: {
   const busy = getDayBusyIntervals(slots, day, extraBusy);
   const ranges = getSearchRanges(pref);
 
-  const daySlots = slots.filter((s) => s.day === day);
+  const daySlots = slots.filter((s) => !s.isUnscheduled && s.day === day);
   const dayLoadMins = daySlots.reduce(
     (acc, s) => acc + (getEffectiveEndMin(s) - toMinutes(s.startTime)),
     0,
@@ -656,6 +663,8 @@ export function suggestMultiDaySeriesSlots(options: {
   scanWeekOffset?: number;
   deadlineISO?: string;
   importance?: TaskImportance;
+  sessionDurationsByDay?: Record<number, number>;
+  sessionNamesByDay?: Record<number, string>;
   now?: Date;
 }): SlotSuggestion[] {
   const {
@@ -669,6 +678,8 @@ export function suggestMultiDaySeriesSlots(options: {
     scanWeekOffset = 0,
     deadlineISO,
     importance = 'medium',
+    sessionDurationsByDay,
+    sessionNamesByDay,
     now = new Date(),
   } = options;
 
@@ -693,6 +704,8 @@ export function suggestMultiDaySeriesSlots(options: {
 
   for (let i = 0; i < targetDayIndices.length; i++) {
     const seriesDayIdx = targetDayIndices[i];
+    const effectiveDurMins = Math.max(15, sessionDurationsByDay?.[seriesDayIdx] ?? durationMins);
+    const customLabel = sessionNamesByDay?.[seriesDayIdx];
     const allCands: Array<SlotSuggestion & { _score: number }> = [];
 
     for (let offset = startOffset; offset < startOffset + 14; offset++) {
@@ -707,7 +720,7 @@ export function suggestMultiDaySeriesSlots(options: {
       const dayCands = findDayCandidates({
         slots: activeDaySchedule,
         day,
-        durationMins,
+        durationMins: effectiveDurMins,
         pref: timePreference,
         minStartAfterMin: dateISO === todayISO ? currentMin : 0,
         extraBusy: extraBusyByDate[dateISO] ?? [],
@@ -720,7 +733,7 @@ export function suggestMultiDaySeriesSlots(options: {
       for (const cand of dayCands) {
         // Strongly prefer spreading Series days across separate calendar days when available
         const sameDayPenalty = usedDates.has(dateISO) ? -220 : 0;
-        // Gentle chronological nudge matching Day 1, Day 2, Day 3 progression
+        // Gentle chronological nudge matching Session 1, Session 2, Session 3 progression
         const prevPickedDate = picked[picked.length - 1]?.dateISO;
         const chronologicalBonus =
           prevPickedDate && dateISO > prevPickedDate
@@ -734,11 +747,12 @@ export function suggestMultiDaySeriesSlots(options: {
           dateISO,
           startTime: minutesToHHMM(cand.startMin),
           endTime: minutesToHHMM(cand.endMin),
-          durationMins,
-          reason: `Day ${seriesDayIdx} · ${dateTag} · ${cand.reason}`,
+          durationMins: effectiveDurMins,
+          reason: `${customLabel ? customLabel : `Session ${seriesDayIdx}`} · ${dateTag} · ${cand.reason}`,
           autoBlock: autoBlockDefault,
           deadlineFit: cand.deadlineFit,
           seriesDayIndex: seriesDayIdx,
+          sessionTitle: customLabel,
           _score: cand.score + sameDayPenalty + chronologicalBonus,
         });
       }

@@ -8,6 +8,8 @@ import {
   Clock,
   FileText,
   GripVertical,
+  Inbox,
+  Layers,
   Lock,
   Plus,
   Sparkles,
@@ -20,6 +22,9 @@ import {
   SUBJECT_META,
   SYLLABUS_UNITS,
   findSyllabusUnit,
+  formatSessionKindLabel,
+  getSlotGlassClass,
+  getSlotVisualMeta,
 } from '../data/previewData';
 import {
   CoreSubjectId,
@@ -32,7 +37,6 @@ import {
   StudyChecklistItem,
   StudyTask,
   SubjectId,
-  SyllabusUnit,
   TaskImportance,
   TimetableSlot,
 } from '../types';
@@ -46,9 +50,11 @@ import {
   parseISODateLocal,
 } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
-import { computeTaskReward } from '../utils/progressionEngine';
+import { computeSlotReward, computeTaskReward } from '../utils/progressionEngine';
+import { minutesToHHMM } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
+import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 import {
   LinkedSlotTimelineEntry,
@@ -72,6 +78,11 @@ interface PlannerViewProps {
   onUpdateTask: (task: StudyTask) => void;
   onDeleteTask: (taskId: string) => void;
   onReorderTasks: (orderedIds: string[]) => void;
+  onAddSlot?: (slot: TimetableSlot) => void;
+  onUpdateSlot?: (slot: TimetableSlot) => void;
+  onDeleteSlot?: (slotId: string) => void;
+  onUnscheduleSlot?: (slotId: string) => void;
+  onLinkSlotToSeries?: (slotId: string, seriesId: string | null) => void;
   onApproveSuggestedSlot: (task: StudyTask, suggestion: SlotSuggestion) => void;
   onApproveSuggestedSlotsBatch?: (task: StudyTask, suggestions: SlotSuggestion[]) => void;
   onRequestSlotPicker: (
@@ -88,7 +99,7 @@ interface PlannerViewProps {
 }
 
 type PlannerMode = 'queue' | 'units';
-type TaskFilterTab = 'active' | 'homework' | 'needs-slot' | 'completed';
+type TaskFilterTab = 'active' | 'standalone' | 'homework' | 'needs-slot' | 'completed';
 
 const SUBJECT_ACTIVE_RING: Record<SubjectId, string> = {
   biology: 'ring-2 ring-emerald-400/80 dark:ring-emerald-300/75',
@@ -143,6 +154,12 @@ function computeTaskStats(
   const linkedSlots = slots
     .filter((s) => s.linkedTaskId === task.id)
     .sort((a, b) => {
+      const ordA = a.seriesOrder ?? a.seriesDayIndex ?? 999;
+      const ordB = b.seriesOrder ?? b.seriesDayIndex ?? 999;
+      if (ordA !== ordB) return ordA - ordB;
+      if (Boolean(a.isUnscheduled) !== Boolean(b.isUnscheduled)) {
+        return a.isUnscheduled ? 1 : -1;
+      }
       const dateDiff = resolveSlotDateISO(a).localeCompare(resolveSlotDateISO(b));
       return dateDiff !== 0 ? dateDiff : a.startTime.localeCompare(b.startTime);
     });
@@ -154,7 +171,7 @@ function computeTaskStats(
   for (const log of Object.values(dailyLogs)) {
     for (const sid of log.completedSlotIds) {
       const slot = linkedSlots.find((s) => s.id === sid);
-      if (slot) {
+      if (slot && !slot.isUnscheduled) {
         completedSlotSet.add(sid);
         const dur = getDurationMinutes(slot.startTime, slot.endTime);
         slotLoggedMap[sid] = (slotLoggedMap[sid] ?? 0) + dur;
@@ -162,7 +179,7 @@ function computeTaskStats(
     }
     for (const sid of log.incompleteSlotIds ?? []) {
       const slot = linkedSlots.find((s) => s.id === sid);
-      if (slot && !completedSlotSet.has(sid)) {
+      if (slot && !slot.isUnscheduled && !completedSlotSet.has(sid)) {
         incompleteSlotSet.add(sid);
         const partial = log.loggedMinutesBySlot?.[sid] ?? 0;
         slotLoggedMap[sid] = Math.max(slotLoggedMap[sid] ?? 0, partial);
@@ -176,10 +193,42 @@ function computeTaskStats(
   let incompleteCount = 0;
   let overdueCount = 0;
   let upcomingCount = 0;
+  let queuedCount = 0;
   const upcomingSlots: TimetableSlot[] = [];
   const rawTimeline: LinkedSlotTimelineEntry[] = [];
 
   for (const slot of linkedSlots) {
+    if (slot.isUnscheduled) {
+      const dur = Math.max(
+        15,
+        slot.plannedDurationMins ?? getDurationMinutes(slot.startTime, slot.endTime),
+      );
+      if (slot.isCompleted) {
+        completedCount += 1;
+        loggedMinutes += dur;
+        rawTimeline.push({
+          slot,
+          dateISO: '',
+          durationMins: dur,
+          loggedMins: dur,
+          status: 'completed',
+          isUpNext: false,
+        });
+      } else {
+        queuedCount += 1;
+        scheduledMinutes += dur;
+        rawTimeline.push({
+          slot,
+          dateISO: '',
+          durationMins: dur,
+          loggedMins: 0,
+          status: 'queued',
+          isUpNext: false,
+        });
+      }
+      continue;
+    }
+
     const dur = getDurationMinutes(slot.startTime, slot.endTime);
     const dateISO = resolveSlotDateISO(slot);
     if (completedSlotSet.has(slot.id)) {
@@ -232,13 +281,14 @@ function computeTaskStats(
     }
   }
 
-  const nextSlotId = upcomingSlots[0]?.id ?? null;
+  const nextSlotId =
+    upcomingSlots[0]?.id ?? rawTimeline.find((e) => e.status === 'queued')?.slot.id ?? null;
   const timeline = rawTimeline.map((entry) => ({
     ...entry,
     isUpNext: entry.slot.id === nextSlotId,
   }));
 
-  const needsFollowUpSlot = task.status === 'active' && upcomingCount === 0;
+  const needsFollowUpSlot = task.status === 'active' && (upcomingCount === 0 || queuedCount > 0);
 
   return {
     linkedSlots,
@@ -267,6 +317,11 @@ export const PlannerView = memo(function PlannerView({
   onUpdateTask,
   onDeleteTask,
   onReorderTasks,
+  onAddSlot,
+  onUpdateSlot,
+  onDeleteSlot,
+  onUnscheduleSlot,
+  onLinkSlotToSeries,
   onApproveSuggestedSlot,
   onApproveSuggestedSlotsBatch,
   onRequestSlotPicker,
@@ -312,6 +367,7 @@ export const PlannerView = memo(function PlannerView({
   const [newAutoBlock, setNewAutoBlock] = useState(true);
 
   const [inspectTaskId, setInspectTaskId] = useState<string | null>(null);
+  const [inspectSlotId, setInspectSlotId] = useState<string | null>(null);
   const [partialSlotTarget, setPartialSlotTarget] = useState<TimetableSlot | null>(null);
   const [partialMinsDraft, setPartialMinsDraft] = useState<number>(30);
 
@@ -399,7 +455,18 @@ export const PlannerView = memo(function PlannerView({
     for (const s of slots) {
       if (!s.unitId || s.linkedTaskId || s.linkedMissedId) continue;
       const entry = ensure(s.unitId);
-      const dur = getDurationMinutes(s.startTime, s.endTime);
+      const dur = s.isUnscheduled
+        ? Math.max(15, s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime))
+        : getDurationMinutes(s.startTime, s.endTime);
+      if (s.isUnscheduled) {
+        if (s.isCompleted) {
+          entry.investedMins += dur;
+        } else {
+          entry.scheduledMins += dur;
+          entry.activeTasks += 1;
+        }
+        continue;
+      }
       const doneCount = doneSlotLogDates.get(s.id) ?? 0;
       const partial = partialSlotMins.get(s.id) ?? 0;
       if (doneCount > 0) {
@@ -434,6 +501,24 @@ export const PlannerView = memo(function PlannerView({
   );
 
   const activeTasksCount = sortedTasks.filter((t) => t.status === 'active').length;
+  const standaloneQueuedAll = useMemo(
+    () =>
+      slots
+        .filter((s) => s.isUnscheduled && !s.linkedTaskId)
+        .sort((a, b) => {
+          if (Boolean(a.isCompleted) !== Boolean(b.isCompleted)) {
+            return a.isCompleted ? 1 : -1;
+          }
+          if (a.deadlineISO && b.deadlineISO) {
+            return a.deadlineISO.localeCompare(b.deadlineISO);
+          }
+          if (a.deadlineISO) return -1;
+          if (b.deadlineISO) return 1;
+          return a.title.localeCompare(b.title);
+        }),
+    [slots],
+  );
+  const standaloneQueuedCount = standaloneQueuedAll.filter((s) => !s.isCompleted).length;
   const activeHomeworkCount = sortedTasks.filter(
     (t) => t.status === 'active' && t.kind === 'homework',
   ).length;
@@ -501,6 +586,7 @@ export const PlannerView = memo(function PlannerView({
   }, [sortedTasks, statsById, unitCoveredMap]);
 
   const visibleTasks = useMemo(() => {
+    if (filterTab === 'standalone') return [];
     return sortedTasks.filter((t) => {
       if (subjectFilter !== 'all' && t.subject !== subjectFilter) return false;
       const st = statsById[t.id];
@@ -510,6 +596,14 @@ export const PlannerView = memo(function PlannerView({
       return t.status === 'completed';
     });
   }, [sortedTasks, statsById, filterTab, subjectFilter]);
+
+  const visibleStandaloneSessions = useMemo(
+    () =>
+      standaloneQueuedAll.filter(
+        (s) => subjectFilter === 'all' || s.subject === subjectFilter,
+      ),
+    [standaloneQueuedAll, subjectFilter],
+  );
 
   const inspectTask = sortedTasks.find((t) => t.id === inspectTaskId) ?? null;
 
@@ -521,17 +615,52 @@ export const PlannerView = memo(function PlannerView({
     batchDayIndices?: number[],
     allowSessionCount = false,
     defaultSessionCount = 1,
+    targetSession?: TimetableSlot,
+    overrideSessions?: TimetableSlot[],
   ) => {
     haptics.tap();
-    const dayPrefix = seriesDayIndex ? `Day ${seriesDayIndex} · ` : '';
+    const linkedList =
+      overrideSessions ??
+      slots
+        .filter((s) => s.linkedTaskId === task.id)
+        .sort((a, b) => (a.seriesOrder ?? a.seriesDayIndex ?? 999) - (b.seriesOrder ?? b.seriesDayIndex ?? 999));
+
+    const resolvedSession =
+      targetSession ??
+      (seriesDayIndex
+        ? linkedList.find((s) => (s.seriesOrder ?? s.seriesDayIndex) === seriesDayIndex)
+        : undefined);
+
+    const sessionDurationsByDay: Record<number, number> = {};
+    const sessionNamesByDay: Record<number, string> = {};
+    linkedList.forEach((s, i) => {
+      const ord = s.seriesOrder ?? s.seriesDayIndex ?? i + 1;
+      sessionDurationsByDay[ord] = Math.max(
+        15,
+        s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime),
+      );
+      if (s.title.trim()) sessionNamesByDay[ord] = s.title.trim();
+    });
+
+    const sessionLabel = resolvedSession?.title
+      ? resolvedSession.title
+      : seriesDayIndex
+        ? `S${seriesDayIndex} · ${task.title}`
+        : task.title;
+    const defaultDur =
+      customDuration ??
+      (resolvedSession
+        ? resolvedSession.plannedDurationMins ?? getDurationMinutes(resolvedSession.startTime, resolvedSession.endTime)
+        : task.defaultSessionMins);
+
     onRequestSlotPicker(
       {
-        title: `${dayPrefix}${task.title}`,
-        subject: task.subject,
-        durationMins: customDuration ?? task.defaultSessionMins,
+        title: sessionLabel,
+        subject: resolvedSession?.subject ?? task.subject,
+        durationMins: defaultDur,
         deadlineISO: task.deadlineISO,
         importance: task.importance ?? 'medium',
-        autoBlockDefault: task.autoBlockDefault,
+        autoBlockDefault: resolvedSession?.autoBlock ?? task.autoBlockDefault,
         badgeLabel:
           task.kind === 'homework'
             ? `${SUBJECT_META[task.subject].name} · Class Homework`
@@ -542,11 +671,14 @@ export const PlannerView = memo(function PlannerView({
           task.kind === 'homework' && task.sourceClassTitle
             ? `Homework · ${task.sourceClassTitle}`
             : seriesDayIndex
-              ? `Day ${seriesDayIndex} of ${Math.max(1, task.plannedDays ?? 1)}`
+              ? `Session ${seriesDayIndex} of ${Math.max(1, task.plannedDays ?? 1, linkedList.length)}`
               : undefined,
         initialMode,
         seriesDayIndex,
+        targetSessionId: resolvedSession?.id,
         batchDayIndices,
+        sessionDurationsByDay: Object.keys(sessionDurationsByDay).length > 0 ? sessionDurationsByDay : undefined,
+        sessionNamesByDay: Object.keys(sessionNamesByDay).length > 0 ? sessionNamesByDay : undefined,
         allowSessionCount,
         defaultSessionCount,
       },
@@ -659,12 +791,56 @@ export const PlannerView = memo(function PlannerView({
       autoBlockDefault: newAutoBlock,
     };
     onAddTask(created);
+
+    // Build initial blank connected Sessions so Series immediately has real unified Sessions ready
+    const baseTs = Date.now();
+    const defaultEnd = minutesToHHMM(Math.min(1425, 18 * 60 + newSessionMins));
+    const createdSessions: TimetableSlot[] = Array.from({ length: clampedDays }, (_, i) => {
+      const ord = i + 1;
+      return {
+        id: `slot-s-${baseTs}-${ord}`,
+        day: 'Mon',
+        startTime: '18:00',
+        endTime: defaultEnd,
+        category: newKind === 'missed' ? 'class' : 'self-study',
+        sessionKind: newKind === 'missed' ? 'recording' : 'study',
+        subject: created.subject,
+        unitId: created.unitId,
+        taskKind: newKind === 'homework' ? 'homework' : newKind === 'missed' ? 'missed' : created.unitId ? 'unit-covering' : 'general',
+        title: clampedDays === 1 ? created.title : `${created.title} · S${ord}`,
+        subtitle: `Session ${ord}/${clampedDays}`,
+        autoBlock: created.autoBlockDefault,
+        mode: 'online',
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        isUnscheduled: true,
+        plannedDurationMins: newSessionMins,
+        checklist: i === 0 && newChecklistItems.length > 0 ? newChecklistItems : undefined,
+        linkedTaskId: created.id,
+        seriesDayIndex: ord,
+        seriesOrder: ord,
+      };
+    });
+    if (onAddSlot) {
+      createdSessions.forEach((sess) => onAddSlot(sess));
+    }
+
     setCreateOpen(false);
     setPlannerMode('queue');
     setFilterTab(newKind === 'homework' ? 'homework' : 'active');
     if (scheduleMode === 'manual') {
       setInspectTaskId(created.id);
-      openSuggesterForTask(created, created.defaultSessionMins, 'manual', 1);
+      openSuggesterForTask(
+        created,
+        created.defaultSessionMins,
+        'manual',
+        1,
+        undefined,
+        false,
+        1,
+        createdSessions[0],
+        createdSessions,
+      );
     } else if (scheduleMode === 'auto') {
       const dayIndices = Array.from({ length: clampedDays }, (_, i) => i + 1);
       openSuggesterForTask(
@@ -675,6 +851,8 @@ export const PlannerView = memo(function PlannerView({
         dayIndices,
         true,
         clampedDays,
+        undefined,
+        createdSessions,
       );
     }
   };
@@ -742,12 +920,12 @@ export const PlannerView = memo(function PlannerView({
         <div className="flex items-center justify-between gap-2.5">
           <div className="min-w-0">
             <h1 className="heading-balance text-2xl font-semibold tracking-tight text-[#07142B] dark:text-white">
-              Planner
+              Series &amp; Sessions
             </h1>
             <p className="mt-0.5 truncate text-xs text-[#0B234A]/70 dark:text-sky-200/75">
               {plannerMode === 'queue'
-                ? 'Day-by-day study series, homework & deadlines'
-                : 'Turn any of the 35 A/L units into a multi-day series'}
+                ? 'Connected multi-session series, homework & standalone queue'
+                : 'Turn any of the 35 A/L units into a connected session series'}
             </p>
           </div>
 
@@ -1124,6 +1302,7 @@ export const PlannerView = memo(function PlannerView({
               {(
                 [
                   { id: 'active', label: `Active (${activeTasksCount})` },
+                  { id: 'standalone', label: `Standalone (${standaloneQueuedCount})` },
                   { id: 'homework', label: `Homework (${activeHomeworkCount})` },
                   { id: 'needs-slot', label: `Unscheduled (${needsSlotCount})` },
                   { id: 'completed', label: `Done (${completedTasksCount})` },
@@ -1142,7 +1321,9 @@ export const PlannerView = memo(function PlannerView({
                       active
                         ? tab.id === 'homework'
                           ? 'bg-amber-500 text-white shadow-sm'
-                          : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
+                          : tab.id === 'standalone'
+                            ? 'bg-cyan-600 text-white shadow-sm dark:bg-cyan-500 dark:text-[#04143B]'
+                            : 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
                     }`}
                   >
@@ -1177,27 +1358,210 @@ export const PlannerView = memo(function PlannerView({
             </div>
           </div>
 
-          {/* Task Queue List */}
-          {visibleTasks.length === 0 ? (
+          {/* Standalone Queued Sessions Tab */}
+          {filterTab === 'standalone' ? (
+            visibleStandaloneSessions.length === 0 ? (
+              <section className="ios-glass mt-4 flex flex-col items-center justify-center rounded-[34px] px-6 py-12 text-center">
+                <Inbox className="h-8 w-8 text-cyan-600 dark:text-cyan-300" />
+                <p className="mt-3 text-sm font-semibold text-[#07142B] dark:text-white">
+                  No standalone queued sessions yet
+                </p>
+                <p className="mt-1 max-w-sm text-xs text-[#0B234A]/70 dark:text-sky-200/75">
+                  Queue a standalone session from Home Quick Add or unschedule any Timetable block to keep it here until you assign a day and time.
+                </p>
+              </section>
+            ) : (
+              <section className="mt-4 space-y-2.5">
+                {visibleStandaloneSessions.map((session) => {
+                  const meta = getSlotVisualMeta(session);
+                  const kindLabel = formatSessionKindLabel(session);
+                  const dur = Math.max(
+                    15,
+                    session.plannedDurationMins ?? getDurationMinutes(session.startTime, session.endTime),
+                  );
+                  const unit = findSyllabusUnit(session.unitId);
+                  const checks = session.checklist ?? [];
+                  const doneChecks = checks.filter((c) => c.done).length;
+                  const isDone = Boolean(session.isCompleted);
+                  return (
+                    <div
+                      key={`standalone-q-${session.id}`}
+                      className={`perf-card rounded-[28px] border p-4 transition-opacity ${
+                        getSlotGlassClass(session)
+                      } ${isDone ? 'opacity-65' : 'opacity-100'}`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isDone) haptics.success();
+                            else haptics.tick();
+                            onToggleLinkedSlotComplete(session);
+                          }}
+                          aria-label={isDone ? `Unmark ${session.title}` : `Complete ${session.title}`}
+                          className={`tactile-press relative mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors before:absolute before:-inset-2 before:content-[''] ${
+                            isDone
+                              ? SUBJECT_COMPLETE_RING[session.subject].checked
+                              : SUBJECT_COMPLETE_RING[session.subject].unchecked
+                          }`}
+                        >
+                          {isDone && <Check className="animate-check-pop h-3.5 w-3.5 stroke-[3]" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap();
+                            setInspectSlotId(session.id);
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span className={`font-bold ${meta.text}`}>{meta.name}</span>
+                            <span className="opacity-40">·</span>
+                            <span className="font-semibold text-cyan-700 dark:text-cyan-300">
+                              {kindLabel}
+                            </span>
+                            {unit && (
+                              <>
+                                <span className="opacity-40">·</span>
+                                <span className="font-semibold text-[#0B234A]/80 dark:text-sky-100/85">
+                                  {unit.code}
+                                </span>
+                              </>
+                            )}
+                            <span className="opacity-40">·</span>
+                            <span className="tabular-nums font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                              {formatDuration(dur)}
+                            </span>
+                            {session.deadlineISO && (
+                              <>
+                                <span className="opacity-40">·</span>
+                                <span className="tabular-nums font-semibold text-orange-600 dark:text-orange-300">
+                                  {formatDeadlineRelative(session.deadlineISO, todayISO)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <p
+                            className={`mt-1 text-base font-bold tracking-tight text-[#07142B] dark:text-white ${
+                              isDone ? 'line-through opacity-75' : ''
+                            }`}
+                          >
+                            {session.title}
+                          </p>
+
+                          {checks.length > 0 && (
+                            <p className="tabular-nums mt-1 text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                              {doneChecks}/{checks.length} checkboxes done
+                            </p>
+                          )}
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              onRequestSlotPicker(
+                                {
+                                  title: session.title,
+                                  subject: session.subject,
+                                  durationMins: dur,
+                                  deadlineISO: session.deadlineISO,
+                                  importance: session.importance,
+                                  autoBlockDefault: session.autoBlock,
+                                  badgeLabel: `${meta.name} · ${kindLabel}`,
+                                  initialMode: 'manual',
+                                  targetSessionId: session.id,
+                                },
+                                (sug) => {
+                                  if (!onUpdateSlot) return;
+                                  const targetDate = sug.dateISO ?? dayToDateMap[sug.day] ?? todayISO;
+                                  onUpdateSlot({
+                                    ...session,
+                                    isUnscheduled: false,
+                                    day: sug.day,
+                                    specificDateISO: targetDate,
+                                    startTime: sug.startTime,
+                                    endTime: sug.endTime,
+                                    autoBlock: sug.autoBlock,
+                                    plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
+                                  });
+                                },
+                              );
+                            }}
+                            className="ios-glass-control inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold text-[#07142B] dark:text-sky-100 whitespace-nowrap"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            <span>Manual</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              onRequestSlotPicker(
+                                {
+                                  title: session.title,
+                                  subject: session.subject,
+                                  durationMins: dur,
+                                  deadlineISO: session.deadlineISO,
+                                  importance: session.importance,
+                                  autoBlockDefault: session.autoBlock,
+                                  badgeLabel: `${meta.name} · ${kindLabel}`,
+                                  initialMode: 'auto',
+                                  targetSessionId: session.id,
+                                },
+                                (sug) => {
+                                  if (!onUpdateSlot) return;
+                                  const targetDate = sug.dateISO ?? dayToDateMap[sug.day] ?? todayISO;
+                                  onUpdateSlot({
+                                    ...session,
+                                    isUnscheduled: false,
+                                    day: sug.day,
+                                    specificDateISO: targetDate,
+                                    startTime: sug.startTime,
+                                    endTime: sug.endTime,
+                                    autoBlock: sug.autoBlock,
+                                    plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
+                                  });
+                                },
+                              );
+                            }}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm dark:bg-blue-500 whitespace-nowrap"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5" />
+                            <span>Auto</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )
+          ) : /* Series Queue List */
+          visibleTasks.length === 0 ? (
             <section className="ios-glass mt-4 flex flex-col items-center justify-center rounded-[34px] px-6 py-12 text-center">
               {filterTab === 'homework' ? (
                 <ClipboardList className="h-8 w-8 text-amber-500 dark:text-amber-300" />
               ) : (
-                <CalendarPlus className="h-8 w-8 text-blue-600 dark:text-sky-300" />
+                <Layers className="h-8 w-8 text-blue-600 dark:text-sky-300" />
               )}
               <p className="mt-3 text-sm font-semibold text-[#07142B] dark:text-white">
                 {filterTab === 'completed'
-                  ? 'No completed tasks yet'
+                  ? 'No completed series yet'
                   : filterTab === 'homework'
                     ? 'No class homework saved yet'
                     : filterTab === 'needs-slot'
-                      ? 'All active tasks already have upcoming Timetable slots'
-                      : 'Your Planner queue is clear'}
+                      ? 'All active series sessions already have scheduled windows'
+                      : 'Your Series queue is clear'}
               </p>
               <p className="mt-1 max-w-sm text-xs text-[#0B234A]/70 dark:text-sky-200/75">
                 {filterTab === 'homework'
-                  ? 'Log homework you get from any class, save it here, and schedule a slot manually or automatically whenever you are ready.'
-                  : 'Create a study task or open Units (35) to pick a syllabus unit, set its deadline & importance, and drop it into open Timetable gaps.'}
+                  ? 'Log homework from any class, save it as a Series, and drop its sessions into open Timetable gaps.'
+                  : 'Create a Series or open Units (35) to connect Sessions cleanly—mix Live Classes, Recordings, Discussions, Study, and Questions.'}
               </p>
               {filterTab !== 'completed' && (
                 <div className="mt-4 flex items-center gap-2">
@@ -1216,7 +1580,7 @@ export const PlannerView = memo(function PlannerView({
                         onClick={() => handleOpenCreate()}
                         className="min-h-[44px] rounded-full bg-blue-600 px-5 text-xs font-semibold text-white shadow-md shadow-blue-600/25 transition-transform duration-100 active:scale-95 dark:bg-blue-500"
                       >
-                        Create First Task
+                        Create First Series
                       </button>
                       <button
                         type="button"
@@ -1371,7 +1735,7 @@ export const PlannerView = memo(function PlannerView({
                                   }`}
                                 >
                                   {st.completedCount}/{plannedDaysCount}{' '}
-                                  {plannedDaysCount === 1 ? 'Day' : 'Days'}
+                                  {plannedDaysCount === 1 ? 'Session' : 'Sessions'}
                                 </span>
                               </>
                             );
@@ -1401,7 +1765,7 @@ export const PlannerView = memo(function PlannerView({
                           {task.title}
                         </p>
 
-                        {/* Multi-Day Series Progress Bar + Clean Day Strip */}
+                        {/* Connected Sessions Progress Bar + Clean Session Strip */}
                         {(() => {
                           const plannedDaysCount = Math.max(
                             1,
@@ -1412,8 +1776,9 @@ export const PlannerView = memo(function PlannerView({
                           const dayItems = Array.from({ length: plannedDaysCount }, (_, i) => {
                             const dayNum = i + 1;
                             const matchedSlot =
-                              st.timeline.find((e) => e.slot.seriesDayIndex === dayNum) ??
-                              st.timeline[i];
+                              st.timeline.find(
+                                (e) => (e.slot.seriesOrder ?? e.slot.seriesDayIndex) === dayNum,
+                              ) ?? st.timeline[i];
                             return { dayNum, entry: matchedSlot };
                           });
                           return (
@@ -1436,9 +1801,11 @@ export const PlannerView = memo(function PlannerView({
                                             ? 'bg-orange-500/85'
                                             : entry?.isUpNext
                                               ? 'bg-cyan-400'
-                                              : entry
-                                                ? 'bg-blue-500/55 dark:bg-sky-300/45'
-                                                : 'bg-blue-500/15 dark:bg-sky-300/15'
+                                              : entry?.status === 'queued'
+                                                ? 'bg-blue-500/25 dark:bg-sky-300/25'
+                                                : entry
+                                                  ? 'bg-blue-500/55 dark:bg-sky-300/45'
+                                                  : 'bg-blue-500/15 dark:bg-sky-300/15'
                                     }`}
                                   />
                                 ))}
@@ -1454,15 +1821,22 @@ export const PlannerView = memo(function PlannerView({
                                           ? 'text-orange-700 dark:text-orange-300'
                                           : entry?.isUpNext
                                             ? 'text-blue-700 dark:text-cyan-300'
-                                            : entry
-                                              ? 'text-[#0B234A]/80 dark:text-sky-100/85'
-                                              : 'text-[#0B234A]/50 dark:text-sky-200/55'
+                                            : entry?.status === 'queued'
+                                              ? 'text-[#0B234A]/65 dark:text-sky-200/65'
+                                              : entry
+                                                ? 'text-[#0B234A]/80 dark:text-sky-100/85'
+                                                : 'text-[#0B234A]/50 dark:text-sky-200/55'
                                     }`}
                                   >
-                                    {entry?.status === 'completed' ? '✓ ' : ''}Day {dayNum}
-                                    {entry
-                                      ? ` (${formatShortDateISO(entry.dateISO)})`
+                                    {entry?.status === 'completed' ? '✓ ' : ''}S{dayNum}
+                                    {entry?.slot.title
+                                      ? `: ${entry.slot.title.length > 16 ? `${entry.slot.title.slice(0, 16)}…` : entry.slot.title}`
                                       : ''}
+                                    {entry?.status === 'queued'
+                                      ? ' (Queued)'
+                                      : entry?.dateISO
+                                        ? ` (${formatShortDateISO(entry.dateISO)})`
+                                        : ''}
                                   </span>
                                 ))}
                                 {dayItems.length > 6 && (
@@ -1558,7 +1932,23 @@ export const PlannerView = memo(function PlannerView({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => openSuggesterForTask(task, undefined, 'manual')}
+                                onClick={() => {
+                                  const firstQueued = st.timeline.find((e) => e.status === 'queued')?.slot;
+                                  const targetOrder =
+                                    firstQueued?.seriesOrder ??
+                                    firstQueued?.seriesDayIndex ??
+                                    st.timeline.length + 1;
+                                  openSuggesterForTask(
+                                    task,
+                                    firstQueued?.plannedDurationMins,
+                                    'manual',
+                                    targetOrder,
+                                    undefined,
+                                    false,
+                                    1,
+                                    firstQueued,
+                                  );
+                                }}
                                 title="Pick exact date & time manually"
                                 className="ios-glass-control inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-95 dark:text-sky-100 whitespace-nowrap"
                               >
@@ -1568,23 +1958,30 @@ export const PlannerView = memo(function PlannerView({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const queuedOrders = st.timeline
+                                    .filter((e) => e.status === 'queued')
+                                    .map((e, i) => e.slot.seriesOrder ?? e.slot.seriesDayIndex ?? i + 1);
                                   const planned = Math.max(1, task.plannedDays ?? 1);
                                   const scheduledSet = new Set(
-                                    st.timeline.map((e, i) => e.slot.seriesDayIndex ?? i + 1),
+                                    st.timeline
+                                      .filter((e) => e.status !== 'queued')
+                                      .map((e, i) => e.slot.seriesOrder ?? e.slot.seriesDayIndex ?? i + 1),
                                   );
-                                  const openIndices = Array.from(
-                                    { length: planned },
-                                    (_, i) => i + 1,
-                                  ).filter((d) => !scheduledSet.has(d));
+                                  const openIndices =
+                                    queuedOrders.length > 0
+                                      ? queuedOrders
+                                      : Array.from({ length: planned }, (_, i) => i + 1).filter(
+                                          (d) => !scheduledSet.has(d),
+                                        );
                                   const defaultIndices =
                                     openIndices.length > 0
                                       ? openIndices
-                                      : [scheduledSet.size + 1];
+                                      : [st.timeline.length + 1];
                                   openSuggesterForTask(
                                     task,
                                     undefined,
                                     'auto',
-                                    undefined,
+                                    defaultIndices.length === 1 ? defaultIndices[0] : undefined,
                                     defaultIndices,
                                     true,
                                     defaultIndices.length,
@@ -2090,6 +2487,7 @@ export const PlannerView = memo(function PlannerView({
       <UnitPlanOverlay
         task={inspectTask}
         stats={inspectTask ? statsById[inspectTask.id] ?? null : null}
+        allSlots={slots}
         missedItems={missedItems}
         todayISO={todayISO}
         unitCoveredMap={unitCoveredMap}
@@ -2100,11 +2498,33 @@ export const PlannerView = memo(function PlannerView({
         onClose={() => setInspectTaskId(null)}
         onUpdateTask={onUpdateTask}
         onDeleteTask={onDeleteTask}
-        onSuggestSlot={(targetTask, dayIdx) =>
-          openSuggesterForTask(targetTask, undefined, 'auto', dayIdx)
+        onAddSlot={onAddSlot}
+        onUpdateSlot={onUpdateSlot}
+        onUnscheduleSlot={onUnscheduleSlot}
+        onLinkSlotToSeries={onLinkSlotToSeries}
+        onSuggestSlot={(targetTask, order, targetSession) =>
+          openSuggesterForTask(
+            targetTask,
+            targetSession?.plannedDurationMins,
+            'auto',
+            order,
+            undefined,
+            false,
+            1,
+            targetSession,
+          )
         }
-        onManualSlot={(targetTask, dayIdx) =>
-          openSuggesterForTask(targetTask, undefined, 'manual', dayIdx)
+        onManualSlot={(targetTask, order, targetSession) =>
+          openSuggesterForTask(
+            targetTask,
+            targetSession?.plannedDurationMins,
+            'manual',
+            order,
+            undefined,
+            false,
+            1,
+            targetSession,
+          )
         }
         onSuggestAllOpenDays={(targetTask, openIndices) =>
           openSuggesterForTask(
@@ -2126,6 +2546,69 @@ export const PlannerView = memo(function PlannerView({
         onToggleUnitCovered={onToggleUnitCovered}
         onOpenFocusRush={onOpenFocusRush}
       />
+
+      {/* Standalone Queued Session Detail Sheet */}
+      {(() => {
+        const inspectSession = inspectSlotId
+          ? slots.find((s) => s.id === inspectSlotId) ?? null
+          : null;
+        if (!inspectSession || !onUpdateSlot) return null;
+        const targetDate = inspectSession.specificDateISO ?? todayISO;
+        const isDone = inspectSession.isUnscheduled
+          ? Boolean(inspectSession.isCompleted)
+          : (dailyLogs[targetDate]?.completedSlotIds ?? []).includes(inspectSession.id);
+        const reward = computeSlotReward(inspectSession, missedItems);
+        const dur = Math.max(
+          15,
+          inspectSession.plannedDurationMins ??
+            getDurationMinutes(inspectSession.startTime, inspectSession.endTime),
+        );
+        return (
+          <RegularSlotDetailSheet
+            slot={inspectSession}
+            allSlots={slots}
+            tasks={tasks}
+            dateISO={targetDate}
+            isCompleted={isDone}
+            xpReward={reward.xp}
+            onClose={() => setInspectSlotId(null)}
+            onToggleComplete={() => onToggleLinkedSlotComplete(inspectSession)}
+            onUpdateSlot={onUpdateSlot}
+            onDeleteSlot={onDeleteSlot}
+            onUnscheduleSlot={onUnscheduleSlot}
+            onLinkSlotToSeries={onLinkSlotToSeries}
+            onScheduleSlot={(sess) => {
+              setInspectSlotId(null);
+              onRequestSlotPicker(
+                {
+                  title: sess.title,
+                  subject: sess.subject,
+                  durationMins: dur,
+                  deadlineISO: sess.deadlineISO,
+                  importance: sess.importance,
+                  autoBlockDefault: sess.autoBlock,
+                  badgeLabel: `${SUBJECT_META[sess.subject].name} · ${formatSessionKindLabel(sess)}`,
+                  initialMode: 'auto',
+                  targetSessionId: sess.id,
+                },
+                (sug) => {
+                  const dt = sug.dateISO ?? dayToDateMap[sug.day] ?? todayISO;
+                  onUpdateSlot({
+                    ...sess,
+                    isUnscheduled: false,
+                    day: sug.day,
+                    specificDateISO: dt,
+                    startTime: sug.startTime,
+                    endTime: sug.endTime,
+                    autoBlock: sug.autoBlock,
+                    plannedDurationMins: getDurationMinutes(sug.startTime, sug.endTime),
+                  });
+                },
+              );
+            }}
+          />
+        );
+      })()}
 
       {/* Log Partial / Incomplete Mins Modal */}
       <CrystalSheet

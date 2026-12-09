@@ -44,7 +44,10 @@ export interface SmartSlotPickerPayload {
   subtitleNote?: string;
   initialMode?: 'auto' | 'manual';
   seriesDayIndex?: number;
+  targetSessionId?: string;
   batchDayIndices?: number[];
+  sessionDurationsByDay?: Record<number, number>;
+  sessionNamesByDay?: Record<number, string>;
   allowSessionCount?: boolean;
   defaultSessionCount?: number;
 }
@@ -182,6 +185,8 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       dayCount: effectiveBatchDayIndices.length,
       dayIndices: effectiveBatchDayIndices,
       durationMins: durMins,
+      sessionDurationsByDay: target.sessionDurationsByDay,
+      sessionNamesByDay: target.sessionNamesByDay,
       timePreference: timePref,
       autoBlockDefault: target.autoBlockDefault ?? true,
       fridayWeekMode: fridayMode,
@@ -252,6 +257,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       reason: target.subtitleNote ?? 'Scheduled manually',
       autoBlock: manualAutoBlock,
       seriesDayIndex: effectiveSeriesDayIndex,
+      targetSessionId: target.targetSessionId,
     };
     haptics.success();
     onConfirmSlot(sug);
@@ -472,14 +478,17 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                 <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
                   {batchSuggestions.map((sug, idx) => {
                     const dayNum = sug.seriesDayIndex ?? idx + 1;
+                    const sessionHeading = sug.sessionTitle
+                      ? `S${dayNum} · ${sug.sessionTitle}`
+                      : `S${dayNum}`;
                     return (
                       <div
                         key={sug.id}
                         className="ios-glass-control flex items-center justify-between gap-3 rounded-[18px] px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
-                          <p className="tabular-nums text-xs font-bold text-[#07142B] dark:text-white">
-                            Day {dayNum} · {sug.day} {sug.dateISO ? formatShortDateISO(sug.dateISO) : ''}
+                          <p className="tabular-nums truncate text-xs font-bold text-[#07142B] dark:text-white">
+                            {sessionHeading} · {sug.day} {sug.dateISO ? formatShortDateISO(sug.dateISO) : ''}
                           </p>
                           <p className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
                             {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
@@ -513,7 +522,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                    {effectiveSeriesDayIndex ? `Best Open Windows · Day ${effectiveSeriesDayIndex}` : 'Best Open Windows'}
+                    {effectiveSeriesDayIndex ? `Best Open Windows · S${effectiveSeriesDayIndex}` : 'Best Open Windows'}
                   </p>
                   <button
                     type="button"
@@ -585,6 +594,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   onConfirmSlot({
                     ...selectedSug,
                     seriesDayIndex: effectiveSeriesDayIndex,
+                    targetSessionId: target.targetSessionId,
                   });
                 }}
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
@@ -592,8 +602,8 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                 <Sparkles className="h-4 w-4" />
                 <span>
                   {effectiveSeriesDayIndex
-                    ? `Confirm & Schedule Day ${effectiveSeriesDayIndex}`
-                    : 'Confirm & Schedule Slot'}
+                    ? `Confirm & Schedule S${effectiveSeriesDayIndex}`
+                    : 'Confirm & Schedule Session'}
                 </span>
               </button>
             </>

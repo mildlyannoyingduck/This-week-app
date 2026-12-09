@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   GripVertical,
+  Inbox,
   Layers,
   Lock,
   Maximize2,
@@ -23,14 +24,19 @@ import { memo, PointerEvent as ReactPointerEvent, useCallback, useEffect, useMem
 import { createPortal } from 'react-dom';
 import {
   CLASS_PRESETS,
+  CLASS_SESSION_KINDS,
   DAYS_ORDER,
   findSyllabusUnit,
+  formatSessionKindLabel,
   getSlotGlassClass,
   getSlotVisualMeta,
   IMPORTANCE_META,
   isSchoolSlot,
   LEGACY_PRESET_MAP,
+  resolveSlotSessionKind,
   SCHOOL_VISUAL_META,
+  SELF_STUDY_SESSION_KINDS,
+  SESSION_KIND_META,
   SUBJECT_META,
   SYLLABUS_UNITS,
 } from '../data/previewData';
@@ -43,6 +49,7 @@ import {
   FridayWeekOverrides,
   MissedLessonItem,
   RegularSlotKind,
+  SessionKind,
   SlotCategory,
   StudyChecklistItem,
   StudyTask,
@@ -90,6 +97,8 @@ interface TimetableViewProps {
   onAddSlot: (slot: TimetableSlot, triggerReviseLoop?: boolean) => void;
   onUpdateSlot: (slot: TimetableSlot) => void;
   onDeleteSlot: (slotId: string) => void;
+  onUnscheduleSlot?: (slotId: string) => void;
+  onLinkSlotToSeries?: (slotId: string, seriesId: string | null) => void;
   onSkipSlotForDate?: (slotId: string, dateISO: string) => void;
   onRestoreSkippedSlotForDate?: (slotId: string, dateISO: string) => void;
   onMoveRecurringSlotOneWeekOnly?: (
@@ -167,6 +176,8 @@ export const TimetableView = memo(function TimetableView({
   onAddSlot,
   onUpdateSlot,
   onDeleteSlot,
+  onUnscheduleSlot,
+  onLinkSlotToSeries,
   onSkipSlotForDate,
   onRestoreSkippedSlotForDate,
   onMoveRecurringSlotOneWeekOnly,
@@ -310,6 +321,11 @@ export const TimetableView = memo(function TimetableView({
   const [selectedPresetId, setSelectedPresetId] = useState<string>(CLASS_PRESETS[0].id);
   const [classDropdownOpen, setClassDropdownOpen] = useState<boolean>(false);
   const [classMode, setClassMode] = useState<ClassMode>('online');
+  const [classTitle, setClassTitle] = useState<string>(CLASS_PRESETS[0].title);
+  const [classSessionKind, setClassSessionKind] = useState<SessionKind>('live');
+  const [selfSessionKind, setSelfSessionKind] = useState<SessionKind>('study');
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.25 | 1.5 | 2>(1.5);
+  const [seriesLinkId, setSeriesLinkId] = useState<string>('');
   const [travelBeforeMins, setTravelBeforeMins] = useState<number>(0);
   const [travelAfterMins, setTravelAfterMins] = useState<number>(0);
   const [planReviseLoop, setPlanReviseLoop] = useState<boolean>(true);
@@ -468,6 +484,8 @@ export const TimetableView = memo(function TimetableView({
   const applyPresetDefaults = (presetId: string) => {
     const preset = CLASS_PRESETS.find((c) => c.id === presetId) ?? CLASS_PRESETS[0];
     setSelectedPresetId(preset.id);
+    setClassTitle(preset.title);
+    setClassSessionKind(preset.title.toLowerCase().includes('disc') ? 'discussion' : 'live');
     setClassMode(preset.defaultMode);
     setTravelBeforeMins(preset.defaultTravelBeforeMins);
     setTravelAfterMins(preset.defaultTravelAfterMins);
@@ -475,6 +493,7 @@ export const TimetableView = memo(function TimetableView({
     if (preset.isSchool) {
       setRepeatScope('one-off');
       setAutoBlock(false);
+      setSeriesLinkId('');
     } else if (preset.defaultAutoBlock !== undefined) {
       setAutoBlock(preset.defaultAutoBlock);
     }
@@ -520,6 +539,9 @@ export const TimetableView = memo(function TimetableView({
     applyPresetDefaults(CLASS_PRESETS[0].id);
     setSelfSubject('biology');
     setSelfTitle('');
+    setSelfSessionKind('study');
+    setPlaybackSpeed(1.5);
+    setSeriesLinkId('');
     setSelfTaskKind('general');
     setSelfUnitId('');
     setSelfSourceClassSlotId('');
@@ -545,6 +567,7 @@ export const TimetableView = memo(function TimetableView({
     haptics.tap();
     const fallbackWeekDate =
       weekDays.find((d) => d.day === slot.day)?.dateISO ?? getTodayISO();
+    const resolvedKind = resolveSlotSessionKind(slot);
     setEditingSlotId(slot.id);
     setEditingSlotSpecificDate(slot.specificDateISO);
     setEditingLinkedTaskId(slot.linkedTaskId);
@@ -554,12 +577,18 @@ export const TimetableView = memo(function TimetableView({
     setRepeatScope(slot.specificDateISO ? 'one-off' : 'recurring');
     setSpecificDateInput(slot.specificDateISO ?? fallbackWeekDate);
     setCategory(slot.category);
+    setSeriesLinkId(slot.linkedTaskId ?? '');
+    setPlaybackSpeed(slot.playbackSpeed ?? 1.5);
     setSlotChecklist(slot.checklist ? slot.checklist.map((c) => ({ ...c })) : []);
     setSlotChecklistDraft('');
     if (slot.category === 'class') {
       const mapped = LEGACY_PRESET_MAP[slot.classPresetId ?? ''] ?? slot.classPresetId ?? CLASS_PRESETS[0].id;
       const preset = CLASS_PRESETS.find((c) => c.id === mapped) ?? CLASS_PRESETS[0];
       setSelectedPresetId(preset.id);
+      setClassTitle(slot.title || preset.title);
+      setClassSessionKind(
+        SESSION_KIND_META[resolvedKind].category === 'class' ? resolvedKind : 'live',
+      );
       setClassMode(slot.mode ?? preset.defaultMode);
       setTravelBeforeMins(slot.travelBeforeMins ?? preset.defaultTravelBeforeMins);
       setTravelAfterMins(slot.travelAfterMins ?? preset.defaultTravelAfterMins);
@@ -567,6 +596,7 @@ export const TimetableView = memo(function TimetableView({
       setSelfUnitId(slot.unitId ?? '');
       setSelfNote(slot.notes ?? '');
       setSelfTitle('');
+      setSelfSessionKind('study');
       setSelfTaskKind('general');
       setSelfSourceClassSlotId('');
       setSelfImportance('medium');
@@ -578,6 +608,9 @@ export const TimetableView = memo(function TimetableView({
     } else {
       setSelfSubject(slot.subject);
       setSelfTitle(slot.title);
+      setSelfSessionKind(
+        SESSION_KIND_META[resolvedKind].category === 'self-study' ? resolvedKind : 'study',
+      );
       setSelfTaskKind(slot.taskKind ?? 'general');
       setSelfUnitId(slot.unitId ?? '');
       setSelfSourceClassSlotId(slot.sourceClassSlotId ?? '');
@@ -638,6 +671,23 @@ export const TimetableView = memo(function TimetableView({
     const unitObj = !isSchoolChoice ? findSyllabusUnit(selfUnitId) : undefined;
     const cleanNotes = selfNote.trim();
     const cleanChecklist = !isSchoolChoice && slotChecklist.length > 0 ? slotChecklist : undefined;
+    const activeDurMins = getDurationMinutes(startTime, endTime);
+
+    const newSeriesId = !isSchoolChoice && seriesLinkId ? seriesLinkId : undefined;
+    const newSeriesNextOrd =
+      !editingSlotId && newSeriesId
+        ? slots.filter((s) => s.linkedTaskId === newSeriesId).length + 1
+        : undefined;
+
+    const resolvedClassTitle = isSchoolChoice
+      ? selectedPreset.title
+      : classTitle.trim() || selectedPreset.title;
+    const resolvedClassSub = isSchoolChoice
+      ? 'School · Unlocked (+12 XP)'
+      : cleanNotes ||
+        `${selectedPreset.teacher.replace(/\s·\s(Online|Physical)$/, '')} · ${
+          SESSION_KIND_META[classSessionKind].label
+        }${classSessionKind === 'recording' && playbackSpeed !== 1 ? ` ${playbackSpeed}×` : ''}`;
 
     const kindLabel =
       selfTaskKind === 'homework'
@@ -650,14 +700,13 @@ export const TimetableView = memo(function TimetableView({
             ? 'Missed Catch-Up'
             : unitObj
               ? `${unitObj.code} · ${unitObj.title}`
-              : 'Focused revision block';
+              : SESSION_KIND_META[selfSessionKind].label;
 
-    const resolvedSelfTitle = existingSlot?.linkedTaskId
-      ? existingSlot.title
-      : selfTitle.trim() ||
-        (unitObj
-          ? `${unitObj.code}: ${unitObj.title}`
-          : `Self-Study · ${SUBJECT_META[selfSubject].short}`);
+    const resolvedSelfTitle =
+      selfTitle.trim() ||
+      (unitObj
+        ? `${unitObj.code}: ${unitObj.title}`
+        : `${SESSION_KIND_META[selfSessionKind].label} · ${SUBJECT_META[selfSubject].short}`);
 
     const slotPayload: TimetableSlot =
       category === 'class'
@@ -666,20 +715,23 @@ export const TimetableView = memo(function TimetableView({
             day: effectiveDay,
             startTime,
             endTime,
+            plannedDurationMins: activeDurMins,
             category: 'class',
+            sessionKind: isSchoolChoice ? 'live' : classSessionKind,
+            playbackSpeed:
+              !isSchoolChoice && classSessionKind === 'recording' ? playbackSpeed : undefined,
             subject: selectedPreset.subject,
             classPresetId: selectedPreset.id,
             isSchool: isSchoolChoice ? true : undefined,
-            title: selectedPreset.title,
-            subtitle: isSchoolChoice
-              ? 'School · Unlocked (+12 XP)'
-              : selectedPreset.teacher.replace(/\s·\s(Online|Physical)$/, ''),
+            title: resolvedClassTitle,
+            subtitle: resolvedClassSub,
             autoBlock: effectiveAutoBlock,
             mode: classMode,
             travelBeforeMins: !isSchoolChoice && classMode === 'physical' ? travelBeforeMins : 0,
             travelAfterMins: !isSchoolChoice && classMode === 'physical' ? travelAfterMins : 0,
-            linkedTaskId: existingSlot?.linkedTaskId,
-            seriesDayIndex: existingSlot?.seriesDayIndex,
+            linkedTaskId: editingSlotId ? existingSlot?.linkedTaskId : newSeriesId,
+            seriesOrder: editingSlotId ? existingSlot?.seriesOrder : newSeriesNextOrd,
+            seriesDayIndex: editingSlotId ? existingSlot?.seriesDayIndex : newSeriesNextOrd,
             unitId: !isSchoolChoice && selfUnitId ? selfUnitId : undefined,
             checklist: cleanChecklist,
             notes: !isSchoolChoice && cleanNotes ? cleanNotes : undefined,
@@ -688,19 +740,22 @@ export const TimetableView = memo(function TimetableView({
             weekPattern: isOneOff ? undefined : existingSlot?.weekPattern,
             expiresAtISO: isOneOff ? undefined : existingSlot?.expiresAtISO,
             isCatchUpClass: existingSlot?.isCatchUpClass,
+            isUnscheduled: false,
           }
         : {
             id: editingSlotId ?? `slot-${Date.now()}`,
             day: effectiveDay,
             startTime,
             endTime,
+            plannedDurationMins: activeDurMins,
             category: 'self-study',
+            sessionKind: selfSessionKind,
             subject: selfSubject,
             title: resolvedSelfTitle,
             subtitle: cleanNotes || kindLabel,
             notes: cleanNotes || undefined,
             unitId: selfUnitId || undefined,
-            taskKind: existingSlot?.linkedTaskId ? existingSlot.taskKind : selfTaskKind,
+            taskKind: selfTaskKind,
             sourceClassSlotId:
               existingSlot?.sourceClassSlotId ??
               (selfTaskKind === 'homework' && selfSourceClassSlotId
@@ -713,16 +768,21 @@ export const TimetableView = memo(function TimetableView({
             mode: 'online',
             travelBeforeMins: 0,
             travelAfterMins: 0,
-            linkedTaskId: existingSlot?.linkedTaskId,
+            linkedTaskId: editingSlotId ? existingSlot?.linkedTaskId : newSeriesId,
+            seriesOrder: editingSlotId ? existingSlot?.seriesOrder : newSeriesNextOrd,
+            seriesDayIndex: editingSlotId ? existingSlot?.seriesDayIndex : newSeriesNextOrd,
             linkedMissedId: existingSlot?.linkedMissedId,
             revisionStage: existingSlot?.revisionStage,
-            seriesDayIndex: existingSlot?.seriesDayIndex,
             specificDateISO: isOneOff ? specificDateInput : undefined,
             skippedDates: isOneOff ? undefined : existingSlot?.skippedDates,
+            isUnscheduled: false,
           };
 
     if (editingSlotId) {
       onUpdateSlot(slotPayload);
+      if (!isSchoolChoice && onLinkSlotToSeries && (newSeriesId ?? '') !== (existingSlot?.linkedTaskId ?? '')) {
+        onLinkSlotToSeries(editingSlotId, newSeriesId ?? null);
+      }
     } else {
       onAddSlot(slotPayload, category === 'class' && !isSchoolChoice && planReviseLoop);
     }
@@ -1550,18 +1610,7 @@ export const TimetableView = memo(function TimetableView({
                                 />
                                 <div className="flex items-start justify-between gap-1">
                                   <p className="truncate text-[10.5px] font-bold leading-tight">
-                                    {(() => {
-                                      const linkedTask = slot.linkedTaskId
-                                        ? taskById.get(slot.linkedTaskId)
-                                        : undefined;
-                                      const dayLabel =
-                                        linkedTask && slot.seriesDayIndex
-                                          ? `D${slot.seriesDayIndex}/${Math.max(1, linkedTask.plannedDays ?? 1, slot.seriesDayIndex)} · `
-                                          : slot.seriesDayIndex
-                                            ? `D${slot.seriesDayIndex} · `
-                                            : '';
-                                      return `${dayLabel}${slot.title}`;
-                                    })()}
+                                    {slot.title}
                                   </p>
                                   {!slot.rescheduleLocked && (
                                     <button
@@ -1808,11 +1857,6 @@ export const TimetableView = memo(function TimetableView({
                                     <>
                                       <span className={`font-bold ${subj.text}`}>{subj.short}</span>
                                       {' · '}
-                                      {slot.revisionStage
-                                        ? `${slot.revisionStage.toUpperCase()} · `
-                                        : slot.seriesDayIndex
-                                          ? `D${slot.seriesDayIndex}/${Math.max(1, (slot.linkedTaskId ? taskById.get(slot.linkedTaskId)?.plannedDays : undefined) ?? 1, slot.seriesDayIndex)} · `
-                                          : ''}
                                       {slot.title}
                                     </>
                                   )}
@@ -1851,7 +1895,19 @@ export const TimetableView = memo(function TimetableView({
                               </div>
                               {!compact && (
                                 <p className="mt-0.5 truncate text-[10px] opacity-85">
-                                  {slot.subtitle}
+                                  {(() => {
+                                    const linkedTask = slot.linkedTaskId
+                                      ? taskById.get(slot.linkedTaskId)
+                                      : undefined;
+                                    const sOrd = slot.seriesOrder ?? slot.seriesDayIndex;
+                                    if (linkedTask && sOrd) {
+                                      const totalD = Math.max(1, linkedTask.plannedDays ?? 1, sOrd);
+                                      return `${linkedTask.title} · S${sOrd}/${totalD} · ${
+                                        SESSION_KIND_META[resolveSlotSessionKind(slot)].label
+                                      }`;
+                                    }
+                                    return slot.notes || (school ? slot.subtitle : formatSessionKindLabel(slot));
+                                  })()}
                                 </p>
                               )}
                               {heightPx >= 54 && (
@@ -1987,34 +2043,26 @@ export const TimetableView = memo(function TimetableView({
                                 const linkedTask = slot.linkedTaskId
                                   ? taskById.get(slot.linkedTaskId)
                                   : undefined;
+                                const sOrd = slot.seriesOrder ?? slot.seriesDayIndex;
                                 if (school) return 'School Day · Unlocked';
-                                if (slot.category === 'class') {
-                                  return slot.mode === 'physical' ? 'Physical Class' : 'Online Class';
-                                }
-                                if (slot.revisionStage) {
-                                  return `Revise ${slot.revisionStage.toUpperCase()}`;
-                                }
-                                if (linkedTask && slot.seriesDayIndex) {
+                                const kindStr = formatSessionKindLabel(slot);
+                                if (linkedTask && sOrd) {
                                   const totalD = Math.max(
                                     1,
                                     linkedTask.plannedDays ?? 1,
-                                    slot.seriesDayIndex,
+                                    sOrd,
                                   );
-                                  return `Day ${slot.seriesDayIndex}/${totalD} · ${
-                                    linkedTask.kind === 'homework'
-                                      ? 'Homework'
-                                      : linkedTask.kind === 'missed'
-                                        ? 'Missed Catch-Up'
-                                        : 'Series'
+                                  return `${linkedTask.title} · S${sOrd}/${totalD} · ${
+                                    SESSION_KIND_META[resolveSlotSessionKind(slot)].label
                                   }`;
                                 }
-                                if (slot.seriesDayIndex) {
-                                  return `Day ${slot.seriesDayIndex} · Series`;
+                                if (sOrd) {
+                                  return `S${sOrd} · ${kindStr}`;
                                 }
-                                if (slot.taskKind === 'homework') return 'Homework';
-                                if (slot.taskKind === 'unit-covering') return 'Unit Covering';
-                                if (slot.taskKind === 'missed') return 'Missed Catch-Up';
-                                return 'Self-Study';
+                                if (slot.revisionStage) {
+                                  return `Revise ${slot.revisionStage.toUpperCase()} · ${kindStr}`;
+                                }
+                                return kindStr;
                               })()}
                             </span>
                             {slot.unitId && (() => {
@@ -2048,7 +2096,7 @@ export const TimetableView = memo(function TimetableView({
                             {slot.title}
                           </p>
                           <p className="mt-0.5 truncate text-xs text-[#0B234A]/75 dark:text-sky-100/80">
-                            {slot.subtitle}
+                            {slot.notes || slot.subtitle}
                           </p>
                           {(slot.checklist?.length ?? 0) > 0 && (() => {
                             const doneCh = slot.checklist!.filter((c) => c.done).length;
@@ -2112,22 +2160,38 @@ export const TimetableView = memo(function TimetableView({
         onClose={() => setSheetOpen(false)}
         maxWidthClass="max-w-lg"
         footer={
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {editingSlotId && (
               <button
                 type="button"
                 onClick={handleDeleteCurrentSlot}
-                className="ios-glass-control inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-5 text-xs font-semibold text-orange-600 transition-transform duration-100 active:scale-95 dark:text-orange-300"
+                aria-label="Remove session"
+                className="ios-glass-control inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold text-orange-600 transition-transform duration-100 active:scale-95 dark:text-orange-300 whitespace-nowrap"
               >
                 <Trash2 className="h-4 w-4" />
                 <span>Remove</span>
+              </button>
+            )}
+            {editingSlotId && !(category === 'class' && selectedPreset.isSchool) && onUnscheduleSlot && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  onUnscheduleSlot(editingSlotId);
+                  setSheetOpen(false);
+                }}
+                title="Move back to Queued without losing its name or checkboxes"
+                className="ios-glass-control inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-sky-700 transition-transform duration-100 active:scale-95 dark:text-cyan-300 whitespace-nowrap"
+              >
+                <Inbox className="h-3.5 w-3.5" />
+                <span>Unschedule</span>
               </button>
             )}
             <button
               type="button"
               disabled={invalidTimeRange}
               onClick={handleSaveSlot}
-              className="min-h-[46px] flex-1 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
+              className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500 whitespace-nowrap"
             >
               {editingSlotId
                 ? 'Save Changes'
@@ -2144,7 +2208,7 @@ export const TimetableView = memo(function TimetableView({
               {formDay} · {invalidTimeRange ? 'Pick valid range' : formatDuration(previewDuration)}
             </p>
             <h2 className="text-lg font-semibold text-[#07142B] dark:text-white">
-              {editingSlotId ? 'View & Edit Slot' : 'Add Slot'}
+              {editingSlotId ? 'Edit Session' : 'Add Session'}
             </h2>
           </div>
           <button
@@ -2474,6 +2538,109 @@ export const TimetableView = memo(function TimetableView({
               )}
             </div>
 
+            {!selectedPreset.isSchool && (
+              <>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={classTitle}
+                    onChange={(e) => setClassTitle(e.target.value)}
+                    placeholder={selectedPreset.title}
+                    className="ios-glass-control mt-1 min-h-[42px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Class Format
+                  </label>
+                  <div className="ios-glass-control mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
+                    {CLASS_SESSION_KINDS.map((kindId) => {
+                      const meta = SESSION_KIND_META[kindId];
+                      const active = classSessionKind === kindId;
+                      return (
+                        <button
+                          key={kindId}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setClassSessionKind(kindId);
+                          }}
+                          className={`min-h-[34px] rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? meta.pillActive
+                              : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                          }`}
+                        >
+                          {meta.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {classSessionKind === 'recording' && (
+                    <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                        Playback Speed
+                      </span>
+                      <div className="flex gap-1">
+                        {([1, 1.25, 1.5, 2] as const).map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => {
+                              haptics.tick();
+                              setPlaybackSpeed(spd);
+                            }}
+                            className={`tabular-nums min-h-[28px] rounded-full px-2.5 text-[11px] font-semibold ${
+                              playbackSpeed === spd
+                                ? 'bg-sky-600 text-white dark:bg-cyan-500'
+                                : 'ios-glass-control'
+                            }`}
+                          >
+                            {spd}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {tasks.filter((t) => t.status === 'active' || t.id === seriesLinkId).length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                      Series Link (Optional)
+                    </label>
+                    <select
+                      value={seriesLinkId}
+                      onChange={(e) => {
+                        haptics.tick();
+                        setSeriesLinkId(e.target.value);
+                      }}
+                      className="ios-glass-control mt-1 min-h-[40px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                    >
+                      <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                        Standalone Session
+                      </option>
+                      {tasks
+                        .filter((t) => t.status === 'active' || t.id === seriesLinkId)
+                        .map((t) => (
+                          <option
+                            key={t.id}
+                            value={t.id}
+                            className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                          >
+                            Series · {t.title} ({SUBJECT_META[t.subject].short})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+              </>
+            )}
+
             {/* Online vs Physical Mode + Editable Travel Buffers (Hidden for School) */}
             {!selectedPreset.isSchool && (
               <div className="ios-glass-control rounded-[24px] p-3.5">
@@ -2709,20 +2876,18 @@ export const TimetableView = memo(function TimetableView({
           </div>
         ) : (
           <div className="mt-4 space-y-3">
-            {!editingLinkedTaskId && (
-              <div>
-                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                  Slot Name
-                </label>
-                <input
-                  type="text"
-                  value={selfTitle}
-                  onChange={(e) => setSelfTitle(e.target.value)}
-                  placeholder="e.g., Wave Mechanics Questions, Unit 4 Flashcards..."
-                  className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
-                />
-              </div>
-            )}
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Session Name
+              </label>
+              <input
+                type="text"
+                value={selfTitle}
+                onChange={(e) => setSelfTitle(e.target.value)}
+                placeholder="e.g., Wave Mechanics Questions, Unit 4 Flashcards..."
+                className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+              />
+            </div>
 
             <div className="ios-glass-control relative grid grid-cols-4 gap-1 rounded-full p-1">
               {(['biology', 'physics', 'chemistry', 'other'] as SubjectId[]).map((subj) => {
@@ -2749,10 +2914,70 @@ export const TimetableView = memo(function TimetableView({
               })}
             </div>
 
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Self-Study Type
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-2 gap-1 rounded-full p-1">
+                {SELF_STUDY_SESSION_KINDS.map((kindId) => {
+                  const meta = SESSION_KIND_META[kindId];
+                  const active = selfSessionKind === kindId;
+                  return (
+                    <button
+                      key={kindId}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setSelfSessionKind(kindId);
+                      }}
+                      className={`min-h-[34px] rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? meta.pillActive
+                          : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                      }`}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {tasks.filter((t) => t.status === 'active' || t.id === seriesLinkId).length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                  Series Link (Optional)
+                </label>
+                <select
+                  value={seriesLinkId}
+                  onChange={(e) => {
+                    haptics.tick();
+                    setSeriesLinkId(e.target.value);
+                  }}
+                  className="ios-glass-control mt-1 min-h-[40px] w-full rounded-full px-4 text-xs font-semibold text-[#07142B] focus:outline-none dark:text-white"
+                >
+                  <option value="" className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white">
+                    Standalone Session
+                  </option>
+                  {tasks
+                    .filter((t) => t.status === 'active' || t.id === seriesLinkId)
+                    .map((t) => (
+                      <option
+                        key={t.id}
+                        value={t.id}
+                        className="bg-[#DCE8FA] text-[#07142B] dark:bg-[#081533] dark:text-white"
+                      >
+                        Series · {t.title} ({SUBJECT_META[t.subject].short})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+
             {!editingLinkedTaskId && (
               <div>
                 <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                  Task Type
+                  Focus Tag (Optional)
                 </label>
                 <div className="ios-glass-control mt-1 grid grid-cols-4 gap-1 rounded-full p-1">
                   {(

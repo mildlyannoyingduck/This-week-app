@@ -277,9 +277,10 @@ export function crystalsFromXp(xp: number): number {
 }
 
 export function isRecordingSlot(
-  slot: Pick<TimetableSlot, 'linkedMissedId' | 'title'>,
+  slot: Pick<TimetableSlot, 'linkedMissedId' | 'title' | 'sessionKind'>,
   missedItems?: MissedLessonItem[],
 ): boolean {
+  if (slot.sessionKind === 'recording') return true;
   if (!slot.linkedMissedId) return false;
   const linked = missedItems?.find((m) => m.id === slot.linkedMissedId);
   if (linked) return linked.category === 'recording';
@@ -295,7 +296,12 @@ export function computeSlotReward(
   durationMins: number;
   activityKind: 'rescue' | 'recording' | 'school' | 'class' | 'self-study';
 } {
-  const durationMins = Math.max(15, getDurationMinutes(slot.startTime, slot.endTime));
+  const durationMins = Math.max(
+    15,
+    slot.isUnscheduled && slot.plannedDurationMins
+      ? slot.plannedDurationMins
+      : getDurationMinutes(slot.startTime, slot.endTime),
+  );
 
   if (slot.isRescueSlot) {
     const xp = Math.max(55, computeProgressiveSelfStudyXp(durationMins) + XP_VALUES.rescueComebackBonus);
@@ -969,15 +975,36 @@ export function recalculateProgressionFromHistory(params: {
     }
   }
 
-  // 2. Planner Tasks, Timetable Slot Checklists & sub-steps
+  // 2. Planner Tasks, Timetable Slot Checklists, Queued Session completions & sub-steps
   for (const slot of params.slots) {
+    if (slot.isUnscheduled && slot.isCompleted) {
+      const reward = computeSlotReward(slot, params.missedItems);
+      recordEntity(`queued:${slot.id}`, reward.xp, reward.cry);
+      if (reward.activityKind === 'class' || reward.activityKind === 'school') classSlots += 1;
+      else if (reward.activityKind === 'recording') recordingSlots += 1;
+      else selfStudySlots += 1;
+      if (slot.linkedTaskId) completedLinkedTaskIds.add(slot.linkedTaskId);
+      if (slot.linkedMissedId) completedLinkedMissedIds.add(slot.linkedMissedId);
+    }
     for (const item of slot.checklist ?? []) {
       if (item.done) {
-        recordEntity(
-          `chk-slot:${slot.id}:${item.id}`,
-          XP_VALUES.checklistSubItem,
-          CRYSTAL_VALUES.checklistSubItem,
-        );
+        const key = `chk-slot:${slot.id}:${item.id}`;
+        const legacyKey = slot.linkedTaskId ? `chk:${slot.linkedTaskId}:${item.id}` : '';
+        const existingBonus =
+          prevEntities[key] ?? (legacyKey ? prevEntities[legacyKey] : undefined);
+        const xp =
+          existingBonus &&
+          existingBonus.xp > XP_VALUES.checklistSubItem &&
+          existingBonus.xp <= XP_VALUES.checklistSubItem * 2 + 5
+            ? existingBonus.xp
+            : XP_VALUES.checklistSubItem;
+        const cry =
+          existingBonus && existingBonus.cry > CRYSTAL_VALUES.checklistSubItem
+            ? existingBonus.cry
+            : CRYSTAL_VALUES.checklistSubItem;
+        nextEntities[key] = { xp, cry };
+        totalXp += xp;
+        totalCry += cry;
         checklistsCount += 1;
       }
     }
@@ -1220,6 +1247,7 @@ export function evaluateArenaBounties(params: {
   const claimedMap = params.progression.claimedBounties ?? {};
 
   const todayDoneSlots = params.dailyLogs[todayISO]?.completedSlotIds.length ?? 0;
+  const completedQueuedCount = params.slots.filter((s) => s.isUnscheduled && s.isCompleted).length;
   const rewardedKeys = Object.keys(params.progression.rewardedEntities ?? {});
   const tasksDoneCount = params.tasks.filter((t) => t.status === 'completed').length;
   const checklistDoneCount =
@@ -1235,7 +1263,10 @@ export function evaluateArenaBounties(params: {
   const coveredMissedCount = params.missedItems.filter((m) => m.status === 'covered').length;
   const reviewedPapersCount = params.papers.filter((p) => p.reviewStatus === 'reviewed').length;
 
-  const warmupProgress = Math.min(2, todayDoneSlots + (tasksDoneCount > 0 && todayDoneSlots === 0 ? 1 : 0));
+  const warmupProgress = Math.min(
+    2,
+    todayDoneSlots + ((tasksDoneCount > 0 || completedQueuedCount > 0) && todayDoneSlots === 0 ? 1 : 0),
+  );
 
   const rescueCount = Object.values(params.progression.checkIns).filter(
     (c) => c.dateISO === todayISO && c.outcome === 'completed' && c.slotId.startsWith('slot-rescue-'),
