@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   Navigation,
+  PencilLine,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -307,6 +308,9 @@ export const TimetableView = memo(function TimetableView({
   );
 
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [peekTarget, setPeekTarget] = useState<{ slotId: string; dateISO: string } | null>(null);
+  const lastSlotTapRef = useRef<{ slotId: string; time: number } | null>(null);
+  const peekOpenedAtRef = useRef<number>(0);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [editingSlotSpecificDate, setEditingSlotSpecificDate] = useState<string | undefined>(
     undefined,
@@ -559,14 +563,14 @@ export const TimetableView = memo(function TimetableView({
     setSheetOpen(true);
   };
 
-  const openExistingSlot = (slot: TimetableSlot) => {
+  const openExistingSlot = useCallback((slot: TimetableSlot) => {
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false;
       return;
     }
     haptics.tap();
     const fallbackWeekDate =
-      weekDays.find((d) => d.day === slot.day)?.dateISO ?? getTodayISO();
+      weekDaysRef.current.find((d) => d.day === slot.day)?.dateISO ?? getTodayISO();
     const resolvedKind = resolveSlotSessionKind(slot);
     setEditingSlotId(slot.id);
     setEditingSlotSpecificDate(slot.specificDateISO);
@@ -634,7 +638,51 @@ export const TimetableView = memo(function TimetableView({
     setAutoBlock(slot.autoBlock);
     setClassDropdownOpen(false);
     setSheetOpen(true);
+  }, []);
+
+  const handleGridSlotTap = (slot: TimetableSlot, dateISO: string) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    const now = performance.now();
+    if (
+      lastSlotTapRef.current?.slotId === slot.id &&
+      now - lastSlotTapRef.current.time < 340
+    ) {
+      lastSlotTapRef.current = null;
+      setPeekTarget(null);
+      openExistingSlot(slot);
+      return;
+    }
+    haptics.tick();
+    lastSlotTapRef.current = { slotId: slot.id, time: now };
+    peekOpenedAtRef.current = now;
+    setPeekTarget({ slotId: slot.id, dateISO });
   };
+
+  const peekSlot = useMemo(
+    () => (peekTarget ? slots.find((s) => s.id === peekTarget.slotId) ?? null : null),
+    [peekTarget, slots],
+  );
+
+  useEffect(() => {
+    if (peekTarget && !peekSlot) {
+      setPeekTarget(null);
+    }
+  }, [peekTarget, peekSlot]);
+
+  useEffect(() => {
+    if (!peekTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPeekTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [peekTarget]);
 
   const handleAddChecklistItem = () => {
     const clean = slotChecklistDraft.trim();
@@ -1591,16 +1639,29 @@ export const TimetableView = memo(function TimetableView({
                             const heightPx = (durMin / 60) * HOUR_HEIGHT;
                             const subj = getSlotVisualMeta(slot);
                             const isSlotDone = completedIdsForDay.includes(slot.id);
+                            const hzTitleClampClass =
+                              heightPx >= 72 ? 'line-clamp-2 break-words' : 'truncate';
                             return (
                               <div
                                 key={`hz-slot-${slot.id}`}
+                                role="button"
+                                tabIndex={0}
+                                onPointerDown={(e) =>
+                                  handleSlotPointerDown(e, slot, wd.dateISO, colIdx, false)
+                                }
                                 style={{
                                   top: `${Math.max(2, topPx + 1)}px`,
                                   height: `${Math.max(24, heightPx - 2)}px`,
                                 }}
-                                onClick={() => openExistingSlot(slot)}
+                                onClick={() => handleGridSlotTap(slot, wd.dateISO)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    handleGridSlotTap(slot, wd.dateISO);
+                                  }
+                                }}
                                 onContextMenu={(e) => e.preventDefault()}
-                                className={`absolute left-1 right-1 flex flex-col overflow-hidden rounded-[16px] py-1 pl-3 pr-1.5 text-left select-none ${
+                                className={`absolute left-1 right-1 flex cursor-pointer flex-col overflow-hidden rounded-[16px] py-1 pl-3 pr-1.5 text-left select-none transition-transform duration-100 active:scale-[0.98] ${
                                   getSlotGlassClass(slot)
                                 }`}
                               >
@@ -1609,7 +1670,9 @@ export const TimetableView = memo(function TimetableView({
                                   className={`absolute bottom-1.5 left-1 top-1.5 w-1 rounded-full ${subj.bar}`}
                                 />
                                 <div className="flex items-start justify-between gap-1">
-                                  <p className="truncate text-[10.5px] font-bold leading-tight">
+                                  <p
+                                    className={`${hzTitleClampClass} text-[10.5px] font-bold leading-tight`}
+                                  >
                                     {slot.title}
                                   </p>
                                   {!slot.rescheduleLocked && (
@@ -1628,7 +1691,7 @@ export const TimetableView = memo(function TimetableView({
                                   )}
                                 </div>
                                 {heightPx >= 44 && (
-                                  <p className="tabular-nums truncate text-[9.5px] opacity-80">
+                                  <p className="tabular-nums mt-0.5 truncate text-[9.5px] opacity-80">
                                     {slot.startTime}–{slot.endTime} {isSlotDone ? '· ✓' : ''}
                                   </p>
                                 )}
@@ -1822,6 +1885,12 @@ export const TimetableView = memo(function TimetableView({
                             activeDrag?.slot.id === slot.id &&
                             activeDrag?.originDateISO === wd.dateISO;
                           const isSlotDone = completedIdsForDay.includes(slot.id);
+                          const titleClampClass =
+                            heightPx >= 96
+                              ? 'line-clamp-3 break-words'
+                              : heightPx >= 56
+                                ? 'line-clamp-2 break-words'
+                                : 'truncate';
 
                           return (
                             <div
@@ -1832,9 +1901,12 @@ export const TimetableView = memo(function TimetableView({
                                 handleSlotPointerDown(e, slot, wd.dateISO, colIdx, false)
                               }
                               onContextMenu={(e) => e.preventDefault()}
-                              onClick={() => openExistingSlot(slot)}
+                              onClick={() => handleGridSlotTap(slot, wd.dateISO)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') openExistingSlot(slot);
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  handleGridSlotTap(slot, wd.dateISO);
+                                }
                               }}
                               style={{
                                 top: `${Math.max(2, topPx + 1)}px`,
@@ -1850,16 +1922,12 @@ export const TimetableView = memo(function TimetableView({
                                 className={`absolute bottom-1.5 left-1.5 top-1.5 w-1 rounded-full ${subj.bar}`}
                               />
                               <div className="flex items-start justify-between gap-1">
-                                <p className="truncate text-[11px] font-semibold leading-tight">
-                                  {school ? (
-                                    <span className={`font-bold ${subj.text}`}>{slot.title}</span>
-                                  ) : (
-                                    <>
-                                      <span className={`font-bold ${subj.text}`}>{subj.short}</span>
-                                      {' · '}
-                                      {slot.title}
-                                    </>
-                                  )}
+                                <p
+                                  className={`${titleClampClass} text-[11px] font-bold leading-snug ${
+                                    school ? subj.text : ''
+                                  }`}
+                                >
+                                  {slot.title}
                                 </p>
                                 <div className="flex shrink-0 items-center gap-0.5">
                                   {isSlotDone && (
@@ -1894,7 +1962,7 @@ export const TimetableView = memo(function TimetableView({
                                 </div>
                               </div>
                               {!compact && (
-                                <p className="mt-0.5 truncate text-[10px] opacity-85">
+                                <p className="mt-0.5 truncate text-[10px] opacity-80">
                                   {(() => {
                                     const linkedTask = slot.linkedTaskId
                                       ? taskById.get(slot.linkedTaskId)
@@ -2158,6 +2226,7 @@ export const TimetableView = memo(function TimetableView({
       <CrystalSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
+        zIndexClass={horizontalOpen ? 'z-[95]' : 'z-50'}
         maxWidthClass="max-w-lg"
         footer={
           <div className="flex flex-wrap items-center gap-2">
@@ -3536,6 +3605,253 @@ export const TimetableView = memo(function TimetableView({
           }}
           onClose={() => setClockTarget(null)}
         />
+      )}
+
+      {/* Stylish 1-Tap Session Quick-Peek Popup (Tap 2 / Button jumps straight to Full View) */}
+      {peekSlot && peekTarget && typeof document !== 'undefined' && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Session details for ${peekSlot.title}`}
+          onClick={(e) => {
+            const elapsed = performance.now() - peekOpenedAtRef.current;
+            if (elapsed < 350) {
+              lastSlotTapRef.current = null;
+              setPeekTarget(null);
+              openExistingSlot(peekSlot);
+              return;
+            }
+            if (e.target === e.currentTarget) {
+              haptics.tick();
+              setPeekTarget(null);
+            }
+          }}
+          className="animate-scrim-in fixed inset-0 z-[90] flex items-center justify-center bg-[#040E28]/42 p-4 backdrop-blur-[6px] dark:bg-[#020618]/65"
+        >
+          {(() => {
+            const subj = getSlotVisualMeta(peekSlot);
+            const school = isSchoolSlot(peekSlot);
+            const linkedTask = peekSlot.linkedTaskId
+              ? taskById.get(peekSlot.linkedTaskId)
+              : undefined;
+            const unitObj = peekSlot.unitId ? findSyllabusUnit(peekSlot.unitId) : undefined;
+            const durMins = getDurationMinutes(peekSlot.startTime, peekSlot.endTime);
+            const isSlotDone = (dailyLogs[peekTarget.dateISO]?.completedSlotIds ?? []).includes(
+              peekSlot.id,
+            );
+            const sOrd = peekSlot.seriesOrder ?? peekSlot.seriesDayIndex;
+            const totalSeries = linkedTask
+              ? Math.max(1, linkedTask.plannedDays ?? 1, sOrd ?? 1)
+              : undefined;
+            const checklist = peekSlot.checklist ?? [];
+            const doneChecks = checklist.filter((c) => c.done).length;
+
+            const upgradeToFullView = () => {
+              lastSlotTapRef.current = null;
+              setPeekTarget(null);
+              openExistingSlot(peekSlot);
+            };
+
+            return (
+              <div
+                onClick={(e) => {
+                  const elapsed = performance.now() - peekOpenedAtRef.current;
+                  if (elapsed < 350) {
+                    e.stopPropagation();
+                    upgradeToFullView();
+                  }
+                }}
+                className="animate-spring-pop ios-glass-modal relative w-full max-w-sm overflow-hidden rounded-[30px] p-5 text-[#07142B] shadow-2xl dark:text-white"
+              >
+                {/* Top Row: Subject & Date Metadata + Close */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-medium text-[#0B234A]/75 dark:text-sky-200/80">
+                      <span className={`font-bold ${subj.text}`}>{subj.name}</span>
+                      <span aria-hidden="true" className="opacity-45">·</span>
+                      <span>{school ? 'School' : formatSessionKindLabel(peekSlot)}</span>
+                      <span aria-hidden="true" className="opacity-45">·</span>
+                      <span className="tabular-nums">
+                        {peekSlot.day} {formatShortDateISO(peekTarget.dateISO)}
+                      </span>
+                    </p>
+
+                    {/* Full Unwrapped Session Name (tapping title upgrades to Full View) */}
+                    <button
+                      type="button"
+                      onClick={upgradeToFullView}
+                      className="mt-1.5 w-full text-left focus-visible:outline-none"
+                    >
+                      <h3 className="text-balance text-xl font-bold leading-snug tracking-tight text-[#07142B] dark:text-white">
+                        {peekSlot.title}
+                      </h3>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setPeekTarget(null);
+                    }}
+                    aria-label="Close session preview"
+                    className="ios-glass-control inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Start & End Time Highlight Card */}
+                <button
+                  type="button"
+                  onClick={upgradeToFullView}
+                  className={`mt-3.5 flex w-full items-center justify-between gap-3 rounded-[22px] px-4 py-3 text-left transition-transform duration-100 active:scale-[0.985] ${getSlotGlassClass(
+                    peekSlot,
+                  )}`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="ios-glass-control flex h-10 w-10 shrink-0 items-center justify-center rounded-full">
+                      <Clock className="h-4.5 w-4.5 text-blue-600 dark:text-cyan-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="tabular-nums text-sm font-bold text-[#07142B] dark:text-white">
+                        {formatTime12h(peekSlot.startTime)} – {formatTime12h(peekSlot.endTime)}
+                      </p>
+                      <p className="tabular-nums mt-0.5 text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                        {peekSlot.startTime} – {peekSlot.endTime} ·{' '}
+                        {peekSlot.specificDateISO ? 'One-off session' : 'Weekly recurring'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="tabular-nums shrink-0 text-sm font-bold text-blue-700 dark:text-cyan-300">
+                    {formatDuration(durMins)}
+                  </span>
+                </button>
+
+                {/* Context Details: Series Link, Syllabus Unit, Mode/Notes */}
+                {(linkedTask || unitObj || peekSlot.notes || peekSlot.subtitle) && (
+                  <div className="mt-3 space-y-1.5 border-t border-white/30 pt-3 text-xs dark:border-sky-300/15">
+                    {linkedTask && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-blue-700 dark:text-cyan-300">
+                          <Layers className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            {linkedTask.title}
+                            {sOrd && totalSeries ? ` · Part ${sOrd}/${totalSeries}` : ''}
+                          </span>
+                        </span>
+                        {onOpenPlannerForTask && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              setPeekTarget(null);
+                              onOpenPlannerForTask(linkedTask.id);
+                            }}
+                            className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-cyan-300"
+                          >
+                            View Series
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {unitObj && (
+                      <p className="font-medium text-[#0B234A]/85 dark:text-sky-100/85">
+                        {unitObj.code} · {unitObj.title}
+                      </p>
+                    )}
+
+                    {(peekSlot.notes || peekSlot.subtitle) && (
+                      <p className="text-[12.5px] leading-relaxed text-[#0B234A]/80 dark:text-sky-100/85">
+                        {peekSlot.notes || peekSlot.subtitle}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Quick Interactive Checkboxes */}
+                {checklist.length > 0 && (
+                  <div className="mt-3 border-t border-white/30 pt-3 dark:border-sky-300/15">
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                      <span>Checklist</span>
+                      <span className="tabular-nums">
+                        {doneChecks}/{checklist.length} done
+                      </span>
+                    </div>
+                    <div className="sheet-scroll max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+                      {checklist.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            haptics.tick();
+                            const nextChecklist = checklist.map((c) =>
+                              c.id === item.id ? { ...c, done: !c.done } : c,
+                            );
+                            onUpdateSlot({ ...peekSlot, checklist: nextChecklist });
+                          }}
+                          className={`ios-glass-control flex min-h-[40px] w-full items-center gap-2.5 rounded-[16px] px-3 py-1.5 text-left text-xs transition-transform duration-100 active:scale-[0.985] ${
+                            item.done ? 'opacity-65' : ''
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                              item.done
+                                ? 'border-emerald-500 bg-emerald-500 text-white'
+                                : 'border-[#0B234A]/35 dark:border-sky-200/45'
+                            }`}
+                          >
+                            {item.done && <Check className="h-3 w-3 stroke-[2.6]" />}
+                          </span>
+                          <span className={item.done ? 'line-through' : 'font-medium'}>
+                            {item.text}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Primary Bottom Actions */}
+                <div className="mt-4 flex items-center gap-2">
+                  {onToggleSlotComplete && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        haptics.success();
+                        onToggleSlotComplete(peekTarget.dateISO, peekSlot.id);
+                      }}
+                      className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-transform duration-100 active:scale-95 ${
+                        isSlotDone
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'ios-glass-control text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      <Check className="h-4 w-4 stroke-[2.5]" />
+                      <span>{isSlotDone ? 'Completed' : 'Mark Done'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={upgradeToFullView}
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 whitespace-nowrap transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
+                  >
+                    <PencilLine className="h-4 w-4" />
+                    <span>Open Full View</span>
+                  </button>
+                </div>
+
+                <p className="mt-2.5 text-center text-[10.5px] text-[#0B234A]/60 dark:text-sky-200/60">
+                  Double-tap any timetable card to jump straight to Full View
+                </p>
+              </div>
+            );
+          })()}
+        </div>,
+        document.body,
       )}
     </div>
   );
