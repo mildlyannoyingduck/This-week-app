@@ -1,5 +1,5 @@
 import { Award, CheckCircle2, ClipboardCheck, Layers, Plus, Sparkles, Trash2, TrendingUp, X } from 'lucide-react';
-import { memo, useMemo, useState } from 'react';
+import { CSSProperties, memo, useMemo, useState } from 'react';
 import { findSyllabusUnit, SUBJECT_GLASS_CARD, SUBJECT_META, SYLLABUS_UNITS } from '../data/previewData';
 import { PaperEntry, PaperFormat, PaperReviewStatus, StudyChecklistItem, StudyTask, SubjectId } from '../types';
 import { getTodayISO } from '../utils/dateUtils';
@@ -755,7 +755,7 @@ export const PapersView = memo(function PapersView({
       {/* 2-Column Paper Archive Grid with Review Sequel Actions */}
       {filteredPapers.length > 0 && (
         <section className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {[...filteredPapers].reverse().map((entry) => {
+          {[...filteredPapers].reverse().map((entry, idx) => {
             const p1Pct =
               entry.part1Score !== undefined && entry.part1Max
                 ? Math.round((entry.part1Score / entry.part1Max) * 100)
@@ -784,7 +784,8 @@ export const PapersView = memo(function PapersView({
             return (
               <div
                 key={entry.id}
-                className={`perf-card flex flex-col justify-between gap-3 rounded-[28px] border p-5 text-left ${SUBJECT_GLASS_CARD[entry.subject]}`}
+                className={`animate-card-cascade perf-card flex flex-col justify-between gap-3 rounded-[28px] border p-5 text-left ${SUBJECT_GLASS_CARD[entry.subject]}`}
+                style={{ '--stagger-i': idx } as CSSProperties}
               >
                 <button
                   type="button"
@@ -841,7 +842,7 @@ export const PapersView = memo(function PapersView({
                             </span>
                           </div>
                           <div className="mt-1 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
-                            <div className={`h-full rounded-full ${meta.bar}`} style={{ width: `${p1Pct}%` }} />
+                            <div className={`liquid-bar h-full rounded-full ${meta.bar}`} style={{ width: `${p1Pct}%` }} />
                           </div>
                         </div>
                       )}
@@ -854,7 +855,7 @@ export const PapersView = memo(function PapersView({
                             </span>
                           </div>
                           <div className="mt-1 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
-                            <div className={`h-full rounded-full ${meta.bar}`} style={{ width: `${p2Pct}%` }} />
+                            <div className={`liquid-bar h-full rounded-full ${meta.bar}`} style={{ width: `${p2Pct}%` }} />
                           </div>
                         </div>
                       )}

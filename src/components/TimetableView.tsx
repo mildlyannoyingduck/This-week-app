@@ -22,8 +22,18 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { memo, PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CSSProperties,
+  memo,
+  PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
+import { emitWaterSplashAtElement } from '../utils/liquidMotion';
 import {
   CLASS_PRESETS,
   CLASS_SESSION_KINDS,
@@ -318,8 +328,40 @@ export const TimetableView = memo(function TimetableView({
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [peekTarget, setPeekTarget] = useState<{ slotId: string; dateISO: string } | null>(null);
+  const [peekClosing, setPeekClosing] = useState(false);
+  const peekCloseTimerRef = useRef<number | null>(null);
   const lastSlotTapRef = useRef<{ slotId: string; time: number } | null>(null);
   const peekOpenedAtRef = useRef<number>(0);
+
+  const closePeekImmediate = useCallback(() => {
+    if (peekCloseTimerRef.current) {
+      window.clearTimeout(peekCloseTimerRef.current);
+      peekCloseTimerRef.current = null;
+    }
+    setPeekClosing(false);
+    setPeekTarget(null);
+  }, []);
+
+  const closePeekSmooth = useCallback(() => {
+    if (peekClosing) return;
+    if (peekCloseTimerRef.current) {
+      window.clearTimeout(peekCloseTimerRef.current);
+    }
+    setPeekClosing(true);
+    peekCloseTimerRef.current = window.setTimeout(() => {
+      peekCloseTimerRef.current = null;
+      setPeekClosing(false);
+      setPeekTarget(null);
+    }, 185);
+  }, [peekClosing]);
+
+  useEffect(() => {
+    return () => {
+      if (peekCloseTimerRef.current) {
+        window.clearTimeout(peekCloseTimerRef.current);
+      }
+    };
+  }, []);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [editingSlotSpecificDate, setEditingSlotSpecificDate] = useState<string | undefined>(
     undefined,
@@ -693,13 +735,18 @@ export const TimetableView = memo(function TimetableView({
       now - lastSlotTapRef.current.time < 340
     ) {
       lastSlotTapRef.current = null;
-      setPeekTarget(null);
+      closePeekImmediate();
       openExistingSlot(slot);
       return;
     }
     haptics.tick();
     lastSlotTapRef.current = { slotId: slot.id, time: now };
     peekOpenedAtRef.current = now;
+    if (peekCloseTimerRef.current) {
+      window.clearTimeout(peekCloseTimerRef.current);
+      peekCloseTimerRef.current = null;
+    }
+    setPeekClosing(false);
     setPeekTarget({ slotId: slot.id, dateISO });
   };
 
@@ -1678,7 +1725,7 @@ export const TimetableView = memo(function TimetableView({
                                 top: `${Math.max(2, (activeDrag.targetStartMin / 60) * HOUR_HEIGHT + 1)}px`,
                                 height: `${Math.max(24, (activeDrag.durMin / 60) * HOUR_HEIGHT - 2)}px`,
                               }}
-                              className={`pointer-events-none absolute left-1 right-1 z-30 overflow-hidden rounded-[16px] border-2 border-dashed border-cyan-400 py-1 px-2.5 shadow-xl ${
+                              className={`pointer-events-none absolute left-1 right-1 z-30 scale-[1.03] overflow-hidden rounded-[16px] border-2 border-dashed border-cyan-400 py-1 px-2.5 shadow-2xl ${
                                 getSlotGlassClass(activeDrag.slot)
                               }`}
                             >
@@ -1766,7 +1813,7 @@ export const TimetableView = memo(function TimetableView({
         document.body,
       )}
 
-      <div key={viewMode} className="animate-panel-in">
+      <div key={`${viewMode}-${weekMondayISO}`} className="animate-panel-in">
       {viewMode === 'grid' ? (
         <div className="ios-glass-hero mt-4 overflow-hidden rounded-[34px]">
             <div
@@ -1908,7 +1955,7 @@ export const TimetableView = memo(function TimetableView({
                               top: `${Math.max(2, (activeDrag.targetStartMin / 60) * HOUR_HEIGHT + 1)}px`,
                               height: `${Math.max(24, (activeDrag.durMin / 60) * HOUR_HEIGHT - 2)}px`,
                             }}
-                            className={`pointer-events-none absolute left-1 right-1 z-30 overflow-hidden rounded-[18px] border-2 border-dashed border-cyan-400 py-1.5 pl-3.5 pr-2 shadow-xl ${
+                            className={`pointer-events-none absolute left-1 right-1 z-30 scale-[1.03] overflow-hidden rounded-[18px] border-2 border-dashed border-cyan-400 py-1.5 pl-3.5 pr-2 shadow-2xl ${
                               getSlotGlassClass(activeDrag.slot)
                             }`}
                           >
@@ -1969,7 +2016,7 @@ export const TimetableView = memo(function TimetableView({
                                 height: `${Math.max(24, heightPx - 2)}px`,
                                 WebkitTouchCallout: 'none',
                               }}
-                              className={`absolute left-1 right-1 cursor-pointer select-none overflow-hidden rounded-[18px] py-1.5 pl-3.5 pr-1.5 text-left transition-opacity duration-150 active:scale-[0.98] ${
+                              className={`tactile-press absolute left-1 right-1 cursor-pointer select-none overflow-hidden rounded-[18px] py-1.5 pl-3.5 pr-1.5 text-left transition-opacity duration-150 ${
                                 getSlotGlassClass(slot)
                               } ${isBeingDragged ? 'border-dashed opacity-30' : 'opacity-100'}`}
                             >
@@ -2140,7 +2187,7 @@ export const TimetableView = memo(function TimetableView({
                 key={activeDay}
                 className="animate-panel-in relative mt-4 space-y-2.5 pl-4 before:absolute before:bottom-4 before:left-1.5 before:top-4 before:w-[2px] before:rounded-full before:bg-gradient-to-b before:from-blue-400/55 before:via-cyan-400/45 before:to-blue-400/15"
               >
-                {daySlots.map((slot) => {
+                {daySlots.map((slot, slotIdx) => {
                   const mins = getEffectiveDurationMinutes(slot);
                   const slotIv = getSessionIntervalWindow(slot);
                   const subj = getSlotVisualMeta(slot);
@@ -2148,7 +2195,11 @@ export const TimetableView = memo(function TimetableView({
                   const tv = dayTravelVisuals[slot.id];
 
                   return (
-                    <div key={slot.id} className="space-y-2">
+                    <div
+                      key={slot.id}
+                      className="animate-card-cascade space-y-2"
+                      style={{ '--stagger-i': slotIdx } as CSSProperties}
+                    >
                       {/* Outbound Physical Transit Card */}
                       {tv && tv.beforeStartMin !== null && tv.beforeMins > 0 && (
                         <div className="transit-hatch relative flex items-center justify-between gap-3 rounded-[22px] border border-dashed border-cyan-400/55 px-4 py-2.5 dark:border-cyan-300/35">
@@ -3797,16 +3848,16 @@ export const TimetableView = memo(function TimetableView({
             const elapsed = performance.now() - peekOpenedAtRef.current;
             if (elapsed < 350) {
               lastSlotTapRef.current = null;
-              setPeekTarget(null);
+              closePeekImmediate();
               openExistingSlot(peekSlot);
               return;
             }
             if (e.target === e.currentTarget) {
               haptics.tick();
-              setPeekTarget(null);
+              closePeekSmooth();
             }
           }}
-          className="animate-scrim-in fixed inset-0 z-[90] flex items-center justify-center bg-[#040E28]/42 p-4 backdrop-blur-[6px] dark:bg-[#020618]/65"
+          className={`${peekClosing ? 'animate-scrim-out' : 'animate-scrim-in'} fixed inset-0 z-[90] flex items-center justify-center bg-[#040E28]/42 p-4 backdrop-blur-[6px] dark:bg-[#020618]/65`}
         >
           {(() => {
             const subj = getSlotVisualMeta(peekSlot);
@@ -3829,7 +3880,7 @@ export const TimetableView = memo(function TimetableView({
 
             const upgradeToFullView = () => {
               lastSlotTapRef.current = null;
-              setPeekTarget(null);
+              closePeekImmediate();
               openExistingSlot(peekSlot);
             };
 
@@ -3842,7 +3893,7 @@ export const TimetableView = memo(function TimetableView({
                     upgradeToFullView();
                   }
                 }}
-                className="animate-spring-pop ios-glass-modal relative w-full max-w-sm overflow-hidden rounded-[30px] p-5 text-[#07142B] shadow-2xl dark:text-white"
+                className={`${peekClosing ? 'animate-water-bubble-out' : 'animate-water-bubble-in'} ios-glass-modal relative w-full max-w-sm overflow-hidden rounded-[30px] p-5 text-[#07142B] shadow-2xl dark:text-white`}
               >
                 {/* Top Row: Subject & Date Metadata + Close */}
                 <div className="flex items-start justify-between gap-3">
@@ -3873,10 +3924,10 @@ export const TimetableView = memo(function TimetableView({
                     type="button"
                     onClick={() => {
                       haptics.tick();
-                      setPeekTarget(null);
+                      closePeekSmooth();
                     }}
                     aria-label="Close session preview"
-                    className="ios-glass-control inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#07142B] transition-transform duration-100 active:scale-90 dark:text-white"
+                    className="ios-glass-control tactile-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#07142B] dark:text-white"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -3886,7 +3937,7 @@ export const TimetableView = memo(function TimetableView({
                 <button
                   type="button"
                   onClick={upgradeToFullView}
-                  className={`mt-3.5 flex w-full items-center justify-between gap-3 rounded-[22px] px-4 py-3 text-left transition-transform duration-100 active:scale-[0.985] ${getSlotGlassClass(
+                  className={`tactile-press mt-3.5 flex w-full items-center justify-between gap-3 rounded-[22px] px-4 py-3 text-left ${getSlotGlassClass(
                     peekSlot,
                   )}`}
                 >
@@ -3936,7 +3987,7 @@ export const TimetableView = memo(function TimetableView({
                             type="button"
                             onClick={() => {
                               haptics.tap();
-                              setPeekTarget(null);
+                              closePeekImmediate();
                               onOpenPlannerForTask(linkedTask.id);
                             }}
                             className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-cyan-300"
@@ -3983,7 +4034,7 @@ export const TimetableView = memo(function TimetableView({
                             );
                             onUpdateSlot({ ...peekSlot, checklist: nextChecklist });
                           }}
-                          className={`ios-glass-control flex min-h-[40px] w-full items-center gap-2.5 rounded-[16px] px-3 py-1.5 text-left text-xs transition-transform duration-100 active:scale-[0.985] ${
+                          className={`ios-glass-control tactile-press flex min-h-[40px] w-full items-center gap-2.5 rounded-[16px] px-3 py-1.5 text-left text-xs ${
                             item.done ? 'opacity-65' : ''
                           }`}
                         >
@@ -3994,7 +4045,7 @@ export const TimetableView = memo(function TimetableView({
                                 : 'border-[#0B234A]/35 dark:border-sky-200/45'
                             }`}
                           >
-                            {item.done && <Check className="h-3 w-3 stroke-[2.6]" />}
+                            {item.done && <Check className="animate-check-pop h-3 w-3 stroke-[2.6]" />}
                           </span>
                           <span className={item.done ? 'line-through' : 'font-medium'}>
                             {item.text}
@@ -4013,9 +4064,10 @@ export const TimetableView = memo(function TimetableView({
                       onClick={(e) => {
                         e.stopPropagation();
                         haptics.success();
+                        if (!isSlotDone) emitWaterSplashAtElement(e.currentTarget);
                         onToggleSlotComplete(peekTarget.dateISO, peekSlot.id);
                       }}
-                      className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-transform duration-100 active:scale-95 ${
+                      className={`tactile-press inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap ${
                         isSlotDone
                           ? 'bg-emerald-600 text-white shadow-sm'
                           : 'ios-glass-control text-emerald-700 dark:text-emerald-300'
@@ -4028,7 +4080,7 @@ export const TimetableView = memo(function TimetableView({
                   <button
                     type="button"
                     onClick={upgradeToFullView}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 whitespace-nowrap transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500"
+                    className="tactile-press inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 whitespace-nowrap dark:bg-blue-500"
                   >
                     <PencilLine className="h-4 w-4" />
                     <span>Open Full View</span>

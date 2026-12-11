@@ -10,7 +10,8 @@ interface LiquidSwitchProps {
 }
 
 /**
- * Pure GPU-Composited Toggle Switch (zero JS spring overhead on Galaxy A07)
+ * Pure GPU-Composited Water-Bead Toggle Switch:
+ * Bead elongates smoothly along the travel axis during transition, then settles round.
  */
 export const LiquidSwitch = memo(function LiquidSwitch({
   checked,
@@ -18,6 +19,19 @@ export const LiquidSwitch = memo(function LiquidSwitch({
   ariaLabel,
   activeColorClass = 'bg-blue-600 shadow-[0_0_14px_rgba(37,99,235,0.4)] dark:bg-sky-400 dark:shadow-[0_0_16px_rgba(56,189,248,0.45)]',
 }: LiquidSwitchProps) {
+  const [stretching, setStretching] = useState(false);
+  const firstMountRef = useRef(true);
+
+  useEffect(() => {
+    if (firstMountRef.current) {
+      firstMountRef.current = false;
+      return;
+    }
+    setStretching(true);
+    const t = window.setTimeout(() => setStretching(false), 185);
+    return () => window.clearTimeout(t);
+  }, [checked]);
+
   return (
     <button
       type="button"
@@ -28,7 +42,7 @@ export const LiquidSwitch = memo(function LiquidSwitch({
         haptics.tick();
         onToggle();
       }}
-      className={`relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-220 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 active:scale-95 ${
+      className={`tactile-press relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
         checked
           ? `border-white/75 ${activeColorClass}`
           : 'border-white/55 bg-blue-400/18 dark:border-sky-300/25 dark:bg-sky-400/15'
@@ -36,9 +50,12 @@ export const LiquidSwitch = memo(function LiquidSwitch({
     >
       <span
         style={{
-          transform: checked ? 'translate3d(22px, 0, 0)' : 'translate3d(0, 0, 0)',
+          transform: `${checked ? 'translate3d(22px, 0, 0)' : 'translate3d(0, 0, 0)'} ${
+            stretching ? 'scale(1.26, 0.86)' : 'scale(1, 1)'
+          }`,
+          transition: 'transform 340ms cubic-bezier(0.32, 1.38, 0.56, 1)',
         }}
-        className="relative h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(7,20,43,0.28),inset_0_-1px_1px_rgba(59,130,246,0.22)] transition-transform duration-260 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="relative h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(7,20,43,0.28),inset_0_-1px_1px_rgba(59,130,246,0.22)] will-change-transform"
       >
         <span className="absolute left-1 top-1 h-1.5 w-2 rounded-full bg-sky-100/90" />
       </span>
@@ -61,7 +78,7 @@ interface LiquidSegmentedControlProps<T extends string> {
 }
 
 /**
- * Fluid gliding-capsule segmented control (GPU translate3d, 60fps across mobile & desktop)
+ * Fluid gliding-droplet segmented control (GPU translate3d + droplet elongation + shimmer)
  */
 export function LiquidSegmentedControl<T extends string>({
   options,
@@ -77,6 +94,19 @@ export function LiquidSegmentedControl<T extends string>({
     options.findIndex((o) => o.id === value),
   );
 
+  const prevIdxRef = useRef(activeIdx);
+  const [stretching, setStretching] = useState(false);
+  const [glintKey, setGlintKey] = useState(0);
+
+  useEffect(() => {
+    if (prevIdxRef.current === activeIdx) return;
+    prevIdxRef.current = activeIdx;
+    setStretching(true);
+    setGlintKey((k) => k + 1);
+    const t = window.setTimeout(() => setStretching(false), 185);
+    return () => window.clearTimeout(t);
+  }, [activeIdx]);
+
   const heightCls = size === 'md' ? 'min-h-[38px] text-xs' : 'min-h-[32px] text-[11.5px]';
 
   return (
@@ -88,10 +118,20 @@ export function LiquidSegmentedControl<T extends string>({
         aria-hidden="true"
         style={{
           width: `calc((100% - 8px) / ${count})`,
-          transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+          transform: stretching
+            ? `translate3d(${activeIdx * 100}%, 0, 0) scale(1.12, 0.90)`
+            : `translate3d(${activeIdx * 100}%, 0, 0) scale(1, 1)`,
+          transition: 'transform 380ms cubic-bezier(0.28, 1.32, 0.5, 1)',
         }}
-        className={`pointer-events-none absolute bottom-1 left-1 top-1 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${activeClassName}`}
-      />
+        className={`pointer-events-none absolute bottom-1 left-1 top-1 overflow-hidden rounded-full will-change-transform ${activeClassName}`}
+      >
+        {glintKey > 0 && (
+          <span
+            key={glintKey}
+            className="animate-droplet-glint pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+          />
+        )}
+      </div>
       {options.map((opt) => {
         const active = opt.id === value;
         return (
@@ -104,7 +144,7 @@ export function LiquidSegmentedControl<T extends string>({
                 onChange(opt.id);
               }
             }}
-            className={`relative z-10 flex ${heightCls} items-center justify-center rounded-full px-3 font-semibold whitespace-nowrap transition-colors duration-200 active:scale-[0.97] ${
+            className={`tactile-press relative z-10 flex ${heightCls} items-center justify-center rounded-full px-3 font-semibold whitespace-nowrap transition-colors duration-200 ${
               active
                 ? 'text-white'
                 : 'text-[#0B234A]/75 hover:text-[#07142B] dark:text-sky-200/80 dark:hover:text-white'
@@ -125,7 +165,7 @@ interface LiquidAccordionProps {
 }
 
 /**
- * Smooth CSS-Grid accordion expand/collapse without height jumps
+ * Smooth CSS-Grid accordion expand/collapse with liquid vertical unfold
  */
 export const LiquidAccordion = memo(function LiquidAccordion({
   open,
@@ -179,7 +219,7 @@ export function useBodyScrollLock(locked: boolean) {
 }
 
 /**
- * Viewport-Portaled Modal / Bottom Sheet with fluid enter + exit glides:
+ * Viewport-Portaled Modal / Bottom Sheet with buoyant liquid spring physics:
  * - Portals into `document.body` so ancestor tab/panel transforms NEVER trap `position: fixed`.
  * - Flex-column `max-h-[86dvh]` layout with internal `overscroll-contain` scroll + optional pinned `footer`.
  */
@@ -214,7 +254,7 @@ export function CrystalSheet({
     const t = window.setTimeout(() => {
       setRendered(false);
       setClosing(false);
-    }, 185);
+    }, 220);
     return () => window.clearTimeout(t);
   }, [open, rendered]);
 
@@ -247,9 +287,11 @@ export function CrystalSheet({
   const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
     if (startYRef.current === null || e.touches.length !== 1 || !panelRef.current) return;
     const rawDy = e.touches[0].clientY - startYRef.current;
-    const dy = rawDy >= 0 ? rawDy : rawDy * 0.14;
+    // Soft rubber-band water resistance when pulling upward
+    const dy = rawDy >= 0 ? rawDy : -Math.pow(Math.abs(rawDy), 0.72);
+    const stretch = rawDy < 0 ? 1 + Math.min(0.025, Math.abs(rawDy) * 0.0004) : 1;
     deltaYRef.current = rawDy;
-    panelRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
+    panelRef.current.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1, ${stretch.toFixed(4)})`;
   };
 
   const handleTouchEnd = () => {
@@ -258,13 +300,14 @@ export function CrystalSheet({
     const velocity = dy / elapsed;
     startYRef.current = null;
     deltaYRef.current = 0;
-    if (dy > 76 || (dy > 32 && velocity > 0.45)) {
+    if (dy > 74 || (dy > 28 && velocity > 0.4)) {
       haptics.tick();
       onCloseRef.current();
       return;
     }
     if (panelRef.current) {
-      panelRef.current.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+      panelRef.current.style.transition =
+        'transform 360ms cubic-bezier(0.22, 1.16, 0.36, 1)';
       panelRef.current.style.transform = '';
     }
   };

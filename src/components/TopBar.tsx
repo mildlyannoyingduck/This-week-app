@@ -8,6 +8,7 @@ import { memo, useState } from 'react';
 import { SUBJECT_META } from '../data/previewData';
 import { CrestFrameId, LeagueId, SubjectId } from '../types';
 import { haptics } from '../utils/haptics';
+import { useRollingNumber } from '../utils/liquidMotion';
 import { CrystalPaletteIcon, CrystalShieldIcon } from './CrystalIcons';
 import { LEAGUE_AURA_STYLE, LeagueCrest } from './LeagueCrest';
 
@@ -51,6 +52,7 @@ export const TopBar = memo(function TopBar({
   onOpenLiveBanner,
 }: TopBarProps) {
   const [refreshing, setRefreshing] = useState(false);
+  const animatedXp = useRollingNumber(xp, 480);
   const subjMeta = liveBannerSubject ? SUBJECT_META[liveBannerSubject] : null;
   const aura = LEAGUE_AURA_STYLE[currentLeague];
 
@@ -73,7 +75,7 @@ export const TopBar = memo(function TopBar({
               haptics.tick();
               onOpenAbilities();
             }}
-            className="flex items-center gap-1.5 shrink-0 transition-transform duration-100 active:scale-95 sm:gap-2"
+            className="tactile-press flex items-center gap-1.5 shrink-0 sm:gap-2"
             aria-label="Kithnuka XP Arena"
           >
             <LeagueCrest league={currentLeague} frame={crestFrame} size="xs" withAura />
@@ -95,7 +97,7 @@ export const TopBar = memo(function TopBar({
                 haptics.tap();
                 onOpenLiveBanner();
               }}
-              className="ios-glass-control hidden min-w-0 items-center gap-1.5 rounded-full px-3 py-1 text-left text-[11px] font-semibold text-[#0B234A]/85 transition-opacity hover:opacity-100 dark:text-sky-100/90 sm:inline-flex"
+              className="ios-glass-control tactile-press hidden min-w-0 items-center gap-1.5 rounded-full px-3 py-1 text-left text-[11px] font-semibold text-[#0B234A]/85 transition-opacity hover:opacity-100 dark:text-sky-100/90 sm:inline-flex"
             >
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -156,7 +158,7 @@ export const TopBar = memo(function TopBar({
             }`}
           >
             <LeagueCrest league={currentLeague} frame={crestFrame} size="xs" />
-            <span className="tabular-nums">{xp} XP</span>
+            <span className="tabular-nums">{animatedXp} XP</span>
             {(rushActive || readyBountiesCount > 0) && (
               <span
                 aria-label={rushActive ? '2x Rush Active' : 'Bounty ready'}

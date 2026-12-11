@@ -15,7 +15,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { CSSProperties, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IMPORTANCE_META,
   SUBJECT_GLASS_CARD,
@@ -1171,7 +1171,7 @@ export const PlannerView = memo(function PlannerView({
             <div className="flex items-center gap-3">
               <div className="h-2 w-28 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                 <div
-                  className={`h-full rounded-full transition-[width] duration-300 ${SUBJECT_META[unitsSubject].bar}`}
+                  className={`liquid-bar liquid-fill-wave h-full rounded-full ${SUBJECT_META[unitsSubject].bar}`}
                   style={{ width: `${Math.max(4, unitsPct)}%` }}
                 />
               </div>
@@ -1181,8 +1181,8 @@ export const PlannerView = memo(function PlannerView({
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            {activeUnitsList.map((unit) => {
+          <div key={unitsSubject} className="space-y-2.5">
+            {activeUnitsList.map((unit, uIdx) => {
               const subj = SUBJECT_META[unit.subject];
               const isCovered = Boolean(unitCoveredMap[unit.id]);
               const linkedSeries = activeSeriesByUnitId[unit.id];
@@ -1200,9 +1200,10 @@ export const PlannerView = memo(function PlannerView({
               return (
                 <div
                   key={unit.id}
-                  className={`perf-card flex flex-col gap-3 rounded-[26px] border p-4 sm:flex-row sm:items-center sm:justify-between ${
+                  className={`animate-card-cascade perf-card flex flex-col gap-3 rounded-[26px] border p-4 sm:flex-row sm:items-center sm:justify-between ${
                     SUBJECT_GLASS_CARD[unit.subject]
                   } ${isCovered ? 'opacity-80' : 'opacity-100'}`}
+                  style={{ '--stagger-i': uIdx } as CSSProperties}
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <button
@@ -1371,8 +1372,8 @@ export const PlannerView = memo(function PlannerView({
                 </p>
               </section>
             ) : (
-              <section className="mt-4 space-y-2.5">
-                {visibleStandaloneSessions.map((session) => {
+              <section key={filterTab} className="mt-4 space-y-2.5">
+                {visibleStandaloneSessions.map((session, sIdx) => {
                   const meta = getSlotVisualMeta(session);
                   const kindLabel = formatSessionKindLabel(session);
                   const dur = Math.max(
@@ -1386,9 +1387,10 @@ export const PlannerView = memo(function PlannerView({
                   return (
                     <div
                       key={`standalone-q-${session.id}`}
-                      className={`perf-card rounded-[28px] border p-4 transition-opacity ${
+                      className={`animate-card-cascade perf-card rounded-[28px] border p-4 transition-opacity ${
                         getSlotGlassClass(session)
                       } ${isDone ? 'opacity-65' : 'opacity-100'}`}
+                      style={{ '--stagger-i': sIdx } as CSSProperties}
                     >
                       <div className="flex items-start gap-3">
                         <button
@@ -1598,7 +1600,7 @@ export const PlannerView = memo(function PlannerView({
               )}
             </section>
           ) : (
-            <section className="mt-4 space-y-3">
+            <section key={filterTab} className="mt-4 space-y-3">
               {visibleTasks.map((task, idx) => {
                 const subj = SUBJECT_META[task.subject];
                 const unit = findSyllabusUnit(task.unitId);
@@ -1636,9 +1638,10 @@ export const PlannerView = memo(function PlannerView({
                     ref={(el) => {
                       cardRefs.current[task.id] = el;
                     }}
-                    className={`perf-card rounded-[30px] border p-4 transition-transform duration-150 sm:p-5 ${
+                    className={`animate-card-cascade perf-card rounded-[30px] border p-4 transition-transform duration-150 sm:p-5 ${
                       SUBJECT_GLASS_CARD[task.subject]
                     } ${isDragging ? 'z-20 scale-[1.02] ring-2 ring-cyan-400/75' : ''}`}
+                    style={{ '--stagger-i': idx } as CSSProperties}
                   >
                     <div className="flex items-start gap-2.5 sm:gap-3.5">
                       <div className="flex shrink-0 flex-col items-center gap-1 pt-0.5">

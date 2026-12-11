@@ -1,4 +1,11 @@
-import { ComponentType, memo } from 'react';
+import {
+  ComponentType,
+  memo,
+  PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { TabId } from '../types';
 import { haptics } from '../utils/haptics';
 import {
@@ -37,27 +44,139 @@ export const BottomNav = memo(function BottomNav({
     NAV_ITEMS.findIndex((item) => item.id === activeTab),
   );
 
+  const navRef = useRef<HTMLElement>(null);
+  const capsuleRef = useRef<HTMLDivElement>(null);
+  const prevIdxRef = useRef<number>(activeIdx);
+  const scrubRef = useRef<{
+    active: boolean;
+    startX: number;
+    scrubbing: boolean;
+    lastHoverIdx: number;
+  }>({ active: false, startX: 0, scrubbing: false, lastHoverIdx: activeIdx });
+
+  const [glidePulse, setGlidePulse] = useState(0);
+  const [stretching, setStretching] = useState(false);
+
+  // Morphing water-droplet elongation whenever active tab changes
+  useEffect(() => {
+    if (prevIdxRef.current === activeIdx) return;
+    prevIdxRef.current = activeIdx;
+    setStretching(true);
+    setGlidePulse((p) => p + 1);
+    const t = window.setTimeout(() => setStretching(false), 210);
+    return () => window.clearTimeout(t);
+  }, [activeIdx]);
+
+  const idxFromClientX = (clientX: number): number => {
+    const nav = navRef.current;
+    if (!nav) return activeIdx;
+    const rect = nav.getBoundingClientRect();
+    const innerLeft = rect.left + 6;
+    const innerWidth = Math.max(1, rect.width - 12);
+    const ratio = Math.max(0, Math.min(0.9999, (clientX - innerLeft) / innerWidth));
+    return Math.min(NAV_ITEMS.length - 1, Math.floor(ratio * NAV_ITEMS.length));
+  };
+
+  const handleNavPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    scrubRef.current = {
+      active: true,
+      startX: e.clientX,
+      scrubbing: false,
+      lastHoverIdx: activeIdx,
+    };
+  };
+
+  const handleNavPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const st = scrubRef.current;
+    if (!st.active) return;
+    const dx = e.clientX - st.startX;
+    if (!st.scrubbing) {
+      if (Math.abs(dx) < 10) return;
+      st.scrubbing = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+      if (capsuleRef.current) {
+        capsuleRef.current.style.transition = 'transform 45ms linear';
+      }
+    }
+
+    const nav = navRef.current;
+    if (!nav || !capsuleRef.current) return;
+    const rect = nav.getBoundingClientRect();
+    const innerLeft = rect.left + 6;
+    const innerWidth = Math.max(1, rect.width - 12);
+    const colWidth = innerWidth / NAV_ITEMS.length;
+    const rawSlotFloat = (e.clientX - innerLeft - colWidth * 0.5) / Math.max(1, colWidth);
+    const clampedPct = Math.max(0, Math.min(NAV_ITEMS.length - 1, rawSlotFloat)) * 100;
+    capsuleRef.current.style.transform = `translate3d(${clampedPct.toFixed(2)}%, 0, 0) scale(1.12, 0.90)`;
+
+    const hoverIdx = idxFromClientX(e.clientX);
+    if (hoverIdx !== st.lastHoverIdx) {
+      st.lastHoverIdx = hoverIdx;
+      const nextItem = NAV_ITEMS[hoverIdx];
+      if (nextItem && nextItem.id !== activeTab) {
+        haptics.tick();
+        onSelectTab(nextItem.id);
+      }
+    }
+  };
+
+  const endScrub = () => {
+    const st = scrubRef.current;
+    if (!st.active) return;
+    const wasScrubbing = st.scrubbing;
+    scrubRef.current.active = false;
+    scrubRef.current.scrubbing = false;
+    if (capsuleRef.current) {
+      capsuleRef.current.style.transition = '';
+      if (wasScrubbing) {
+        capsuleRef.current.style.transform = `translate3d(${activeIdx * 100}%, 0, 0) scale(1, 1)`;
+      }
+    }
+  };
+
   return (
     <div className="pointer-events-none fixed bottom-3 left-3 right-3 z-40">
       <nav
+        ref={navRef}
         aria-label="Primary navigation"
-        className="ios-glass-dock ios-glass-prism-rim pointer-events-auto relative mx-auto grid h-[66px] max-w-xl grid-cols-5 items-center rounded-full px-1.5 py-1"
+        onPointerDown={handleNavPointerDown}
+        onPointerMove={handleNavPointerMove}
+        onPointerUp={endScrub}
+        onPointerCancel={endScrub}
+        className="ios-glass-dock ios-glass-prism-rim pointer-events-auto relative mx-auto grid h-[66px] max-w-xl touch-pan-y select-none grid-cols-5 items-center rounded-full px-1.5 py-1"
       >
-        {/* Dynamic Morphing Refractive Liquid Capsule */}
+        {/* Dynamic Morphing Refractive Liquid Droplet Capsule */}
         <div
+          ref={capsuleRef}
           aria-hidden="true"
           style={{
-            transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+            transform: stretching
+              ? `translate3d(${activeIdx * 100}%, 0, 0) scale(1.22, 0.88)`
+              : `translate3d(${activeIdx * 100}%, 0, 0) scale(1, 1)`,
+            transition:
+              'transform 420ms cubic-bezier(0.26, 1.32, 0.44, 1)',
           }}
-          className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 w-[calc((100%-12px)/5)] px-0.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1.22,0.36,1)] will-change-transform"
+          className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 w-[calc((100%-12px)/5)] px-0.5 will-change-transform"
         >
           <div
-            className="relative flex h-full w-full flex-col items-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-b from-white/90 via-cyan-50/55 to-emerald-50/35 shadow-[inset_0_2px_0_rgba(255,255,255,1)] dark:border-cyan-300/55 dark:from-cyan-400/30 dark:via-sky-500/20 dark:to-emerald-500/18 dark:shadow-[inset_0_2px_0_rgba(224,247,254,0.50)]"
+            className="relative flex h-full w-full flex-col items-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-b from-white/92 via-cyan-50/60 to-emerald-50/40 shadow-[inset_0_2px_0_rgba(255,255,255,1)] dark:border-cyan-300/55 dark:from-cyan-400/32 dark:via-sky-500/22 dark:to-emerald-500/18 dark:shadow-[inset_0_2px_0_rgba(224,247,254,0.52)]"
             style={{ boxShadow: '0 8px 22px var(--studio-accent-glow)' }}
           >
+            {/* Gliding water specular highlight on every tab switch */}
+            {glidePulse > 0 && (
+              <span
+                key={glidePulse}
+                className="animate-droplet-glint pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-transparent via-white/75 to-transparent dark:via-cyan-200/50"
+              />
+            )}
             {/* Tri-Science Prism Accent Filament along top capsule arc */}
             <span
-              className="mt-[3px] h-[3px] w-9 rounded-full"
+              className="relative z-10 mt-[3px] h-[3px] w-9 rounded-full"
               style={{
                 background: 'linear-gradient(90deg, #10B981 0%, #22D3EE 52%, #F59E0B 100%)',
                 boxShadow: '0 0 10px rgba(34, 211, 238, 0.72)',
@@ -88,8 +207,11 @@ export const BottomNav = memo(function BottomNav({
               }`}
             >
               <span
-                className={`relative flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1.25,0.36,1)] ${
-                  isActive ? '-translate-y-0.5 scale-115' : 'scale-95 opacity-85'
+                style={{
+                  transition: 'transform 420ms cubic-bezier(0.32, 1.44, 0.56, 1), opacity 220ms ease',
+                }}
+                className={`relative flex items-center justify-center ${
+                  isActive ? '-translate-y-[2.5px] scale-[1.16]' : 'scale-95 opacity-80'
                 }`}
               >
                 <Icon active={isActive} className="h-[20px] w-[20px]" />
@@ -109,8 +231,8 @@ export const BottomNav = memo(function BottomNav({
               </span>
 
               <span
-                className={`max-w-full truncate text-[10px] tracking-tight whitespace-nowrap transition-opacity duration-150 sm:text-[10.5px] ${
-                  isActive ? 'font-bold opacity-100' : 'font-medium opacity-75'
+                className={`max-w-full truncate text-[10px] tracking-tight whitespace-nowrap transition-opacity duration-200 sm:text-[10.5px] ${
+                  isActive ? 'font-bold opacity-100' : 'font-medium opacity-72'
                 }`}
               >
                 {label}

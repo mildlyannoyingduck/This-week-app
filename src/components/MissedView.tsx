@@ -11,7 +11,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { memo, useMemo, useState } from 'react';
+import { CSSProperties, memo, useMemo, useState } from 'react';
 import {
   IMPORTANCE_META,
   SUBJECT_GLASS_CARD,
@@ -690,7 +690,7 @@ export const MissedView = memo(function MissedView({
         </section>
       ) : (
         <section className="mt-4 space-y-3">
-          {visibleItems.map((item) => {
+          {visibleItems.map((item, idx) => {
             const subj = SUBJECT_META[item.subject];
             const imp = IMPORTANCE_META[item.importance];
             const unit = findSyllabusUnit(item.unitId);
@@ -707,7 +707,8 @@ export const MissedView = memo(function MissedView({
             return (
               <div
                 key={item.id}
-                className={`perf-card rounded-[30px] border p-4 sm:p-5 ${SUBJECT_GLASS_CARD[item.subject]}`}
+                className={`animate-card-cascade perf-card rounded-[30px] border p-4 sm:p-5 ${SUBJECT_GLASS_CARD[item.subject]}`}
+                style={{ '--stagger-i': idx } as CSSProperties}
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <button
@@ -786,7 +787,7 @@ export const MissedView = memo(function MissedView({
                     <div className="mt-2.5 flex items-center gap-2.5">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                         <div
-                          className={`h-full rounded-full transition-[width] duration-300 ${subj.bar}`}
+                          className={`liquid-bar liquid-fill-wave h-full rounded-full ${subj.bar}`}
                           style={{ width: `${Math.max(4, pct)}%` }}
                         />
                       </div>

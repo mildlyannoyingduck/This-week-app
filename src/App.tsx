@@ -118,6 +118,7 @@ import {
   parseISODateLocal,
 } from './utils/dateUtils';
 import { haptics } from './utils/haptics';
+import { installGlobalWaterRipples } from './utils/liquidMotion';
 import {
   ABILITIES,
   applyProgressDelta,
@@ -295,6 +296,10 @@ export default function App() {
     subtext?: string;
     tone: 'win' | 'loss' | 'promo';
   } | null>(null);
+
+  useEffect(() => {
+    return installGlobalWaterRipples();
+  }, []);
 
   const leagueBannerTimerRef = useRef<number | null>(null);
   const pendingBannerRef = useRef<{
@@ -556,11 +561,11 @@ export default function App() {
     if (swipeCleanupTimerRef.current) {
       window.clearTimeout(swipeCleanupTimerRef.current);
     }
-    el.style.transition = 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)';
+    el.style.transition = 'transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1)';
     el.style.transform = '';
     swipeCleanupTimerRef.current = window.setTimeout(() => {
       if (mainRef.current) mainRef.current.style.transition = '';
-    }, 190);
+    }, 290);
   };
 
   const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
@@ -3786,7 +3791,7 @@ export default function App() {
 
         {/* League Promotion / Trophy Feedback Toast */}
         {leagueBanner && (
-          <div className="animate-sheet-in mx-auto mt-2 max-w-md px-4">
+          <div className="animate-water-bubble-in mx-auto mt-2 max-w-md px-4">
             <div
               className={`ios-glass-modal flex items-center justify-between gap-2.5 rounded-full border px-4 py-2 text-xs ${
                 leagueBanner.tone === 'promo'
@@ -3829,7 +3834,7 @@ export default function App() {
 
         {/* Floating Pre-Slot / End-of-Slot Alert Toast */}
         {reminderToast && (
-          <div className="animate-sheet-in mx-auto mt-2 max-w-md px-4">
+          <div className="animate-water-bubble-in mx-auto mt-2 max-w-md px-4">
             <div className="ios-glass-modal flex items-center justify-between gap-3 rounded-full px-4 py-2.5 text-xs">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Bell className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-300" />

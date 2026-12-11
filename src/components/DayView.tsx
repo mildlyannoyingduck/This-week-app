@@ -91,6 +91,7 @@ import {
   toISODate,
 } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
+import { emitWaterSplashAtElement, useRollingNumber } from '../utils/liquidMotion';
 import {
   ACCENT_PRESETS,
   computeMissedItemReward,
@@ -1097,6 +1098,9 @@ export const DayView = memo(function DayView({
   }, [papers]);
 
   const activeTelemetry = analysisMode === 'weekly' ? currentWeekTelemetry : selectedDayTelemetry;
+  const animatedPct = useRollingNumber(activeTelemetry.completionPct, 520);
+  const animatedStudied = useRollingNumber(activeTelemetry.studiedMins, 520);
+  const animatedXp = useRollingNumber(progression.xp, 520);
   const ringRadius = 33;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const clampedCompletionPct = Math.max(0, Math.min(100, activeTelemetry.completionPct));
@@ -1109,7 +1113,7 @@ export const DayView = memo(function DayView({
   const resetAnalysisTransform = () => {
     const el = analysisContainerRef.current;
     if (!el) return;
-    el.style.transition = 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)';
+    el.style.transition = 'transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1)';
     el.style.transform = '';
   };
 
@@ -1186,7 +1190,7 @@ export const DayView = memo(function DayView({
   const resetDeckTransform = () => {
     const el = deckContainerRef.current;
     if (!el) return;
-    el.style.transition = 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)';
+    el.style.transition = 'transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1)';
     el.style.transform = '';
   };
 
@@ -1280,10 +1284,12 @@ export const DayView = memo(function DayView({
     dateISO: string,
     slot: TimetableSlot,
     currentlyDone: boolean,
+    anchorEl?: HTMLElement | null,
   ) => {
     if (!currentlyDone) {
       haptics.success();
       triggerFxFlash(slot.id);
+      emitWaterSplashAtElement(anchorEl);
       const reward = computeSlotReward(slot, missedItems);
       showRewardPop(slot.id, reward.xp);
     } else {
@@ -1717,7 +1723,36 @@ export const DayView = memo(function DayView({
                       <stop offset="55%" stopColor={ringStops.stop2} />
                       <stop offset="100%" stopColor={ringStops.stop3} />
                     </linearGradient>
+                    <clipPath id="heroWaterCircleClip">
+                      <circle cx="38" cy="38" r="27.5" />
+                    </clipPath>
                   </defs>
+                  <g clipPath="url(#heroWaterCircleClip)" transform="rotate(90 38 38)">
+                    <g
+                      style={{
+                        transform: `translateY(${
+                          clampedCompletionPct <= 0
+                            ? 60
+                            : ((100 - clampedCompletionPct) / 100) * 55
+                        }px)`,
+                        transition: 'transform 640ms var(--ease-water-glide)',
+                      }}
+                    >
+                      <path
+                        className="water-meniscus-drift"
+                        d="M 0 11 Q 19 7, 38 11 T 76 11 Q 95 7, 114 11 T 152 11 L 152 80 L 0 80 Z"
+                        fill={ringStops.stop2}
+                        fillOpacity="0.22"
+                      />
+                      <path
+                        className="water-meniscus-drift"
+                        style={{ animationDuration: '6.2s', animationDirection: 'reverse' }}
+                        d="M 0 13 Q 19 16, 38 13 T 76 13 Q 95 16, 114 13 T 152 13 L 152 80 L 0 80 Z"
+                        fill={ringStops.stop3}
+                        fillOpacity="0.16"
+                      />
+                    </g>
+                  </g>
                   {activeRingSkin.dashed && (
                     <circle
                       cx="38"
@@ -1749,7 +1784,7 @@ export const DayView = memo(function DayView({
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={activeRingOffset}
-                    className="transition-[stroke-dashoffset] duration-300 ease-out"
+                    className="transition-[stroke-dashoffset] duration-600 ease-[cubic-bezier(0.22,1.06,0.36,1)]"
                   />
                   {clampedCompletionPct > 0 && (
                     <>
@@ -1774,7 +1809,7 @@ export const DayView = memo(function DayView({
                   )}
                 </svg>
                 <span className="tabular-nums absolute text-base font-bold text-[#07142B] dark:text-white">
-                  {activeTelemetry.completionPct}%
+                  {animatedPct}%
                 </span>
               </div>
 
@@ -1823,8 +1858,8 @@ export const DayView = memo(function DayView({
                 )}
 
                 <h2 className="tabular-nums mt-0.5 text-xl font-bold tracking-tight text-[#07142B] dark:text-white">
-                  {activeTelemetry.studiedMins > 0
-                    ? `${formatDuration(activeTelemetry.studiedMins)} studied`
+                  {animatedStudied > 0
+                    ? `${formatDuration(animatedStudied)} studied`
                     : '0m studied'}
                 </h2>
                 <p className="tabular-nums mt-0.5 text-xs text-[#0B234A]/72 dark:text-sky-100/80">
@@ -1855,10 +1890,10 @@ export const DayView = memo(function DayView({
                   haptics.tap();
                   onOpenAbilities();
                 }}
-                className="ios-glass-control inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-[11px] font-bold text-[#07142B] transition-transform duration-100 active:scale-95 dark:text-sky-50"
+                className="ios-glass-control tactile-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-[11px] font-bold text-[#07142B] dark:text-sky-50"
               >
                 <Gem className="h-3 w-3 text-cyan-500" />
-                <span className="tabular-nums">{progression.xp} XP</span>
+                <span className="tabular-nums">{animatedXp} XP</span>
                 <span className="opacity-45">·</span>
                 <Flame className="h-3 w-3 text-orange-500" />
                 <span className="tabular-nums">{progression.streakDays}d</span>
@@ -2085,7 +2120,7 @@ export const DayView = memo(function DayView({
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-blue-950/12 dark:bg-white/12">
                     <div
                       style={{ width: `${weeklyGrindDuel.progressPct}%` }}
-                      className={`liquid-fill-wave h-full rounded-full transition-[width] duration-300 ${
+                      className={`liquid-bar liquid-fill-wave h-full rounded-full ${
                         weeklyGrindDuel.beaten
                           ? 'bg-gradient-to-r from-emerald-500 to-cyan-400'
                           : 'bg-gradient-to-r from-blue-600 to-cyan-400'
@@ -2265,7 +2300,7 @@ export const DayView = memo(function DayView({
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-blue-950/12 dark:bg-white/12">
                     <div
                       style={{ width: `${dailyGrindDuel.progressPct}%` }}
-                      className={`liquid-fill-wave h-full rounded-full transition-[width] duration-300 ${
+                      className={`liquid-bar liquid-fill-wave h-full rounded-full ${
                         dailyGrindDuel.beaten
                           ? 'bg-gradient-to-r from-emerald-500 to-cyan-400'
                           : 'bg-gradient-to-r from-blue-600 to-cyan-400'
@@ -2447,7 +2482,7 @@ export const DayView = memo(function DayView({
                   </div>
                 ) : (
                   <>
-                    {todaySlots.map((slot) => {
+                    {todaySlots.map((slot, slotIdx) => {
                       const isDone = todayCompletedIds.includes(slot.id);
                       const isInc = todayIncompleteIds.includes(slot.id);
                       const meta = getSlotVisualMeta(slot);
@@ -2529,7 +2564,7 @@ export const DayView = memo(function DayView({
                           {!schoolSlot && slotChecks.length > 0 && (
                             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
                               <div
-                                className={`h-full rounded-full transition-[width] duration-300 ${meta.bar}`}
+                                className={`liquid-bar h-full rounded-full ${meta.bar}`}
                                 style={{
                                   width: `${Math.round((slotChecksDone / slotChecks.length) * 100)}%`,
                                 }}
@@ -2542,14 +2577,17 @@ export const DayView = memo(function DayView({
                       return (
                         <div
                           key={`today-slot-${slot.id}`}
-                          className={`relative overflow-hidden rounded-[22px] border px-3.5 py-2.5 transition-opacity ${
+                          className={`animate-card-cascade relative overflow-hidden rounded-[22px] border px-3.5 py-2.5 transition-opacity ${
                             getSlotGlassClass(slot)
                           } ${isDone ? 'opacity-65' : 'opacity-100'}`}
+                          style={{ '--stagger-i': slotIdx } as React.CSSProperties}
                         >
                           <div className="flex items-center justify-between gap-2.5">
                             <button
                               type="button"
-                              onClick={() => triggerCompleteToggle(todayISO, slot, isDone)}
+                              onClick={(e) =>
+                                triggerCompleteToggle(todayISO, slot, isDone, e.currentTarget)
+                              }
                               aria-label={
                                 isDone ? `Unmark ${slot.title}` : `Complete ${slot.title}`
                               }
@@ -2739,7 +2777,7 @@ export const DayView = memo(function DayView({
                           </span>
                         </div>
                         <div className="space-y-2">
-                          {standaloneQueuedSessions.map((session) => {
+                          {standaloneQueuedSessions.map((session, qIdx) => {
                             const meta = getSlotVisualMeta(session);
                             const checkCls = getSlotCheckStyle(session, false);
                             const kindLabel = formatSessionKindLabel(session);
@@ -2756,14 +2794,16 @@ export const DayView = memo(function DayView({
                             return (
                               <div
                                 key={`queued-sess-${session.id}`}
-                                className={`rounded-[22px] border px-3.5 py-2.5 ${getSlotGlassClass(session)}`}
+                                className={`animate-card-cascade rounded-[22px] border px-3.5 py-2.5 ${getSlotGlassClass(session)}`}
+                                style={{ '--stagger-i': qIdx } as React.CSSProperties}
                               >
                                 <div className="flex items-center justify-between gap-2.5">
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={(e) => {
                                       haptics.success();
                                       triggerFxFlash(session.id);
+                                      emitWaterSplashAtElement(e.currentTarget);
                                       onToggleQueuedSessionComplete?.(session.id);
                                     }}
                                     aria-label={`Complete queued ${session.title}`}
@@ -2916,7 +2956,7 @@ export const DayView = memo(function DayView({
                       </div>
                     )}
 
-                    {activeTasksSorted.map((task) => {
+                    {activeTasksSorted.map((task, tIdx) => {
                       const isDone = task.status === 'completed';
                       const meta = SUBJECT_META[task.subject];
                       const checkStyle = SUBJECT_CHECK_STYLE[task.subject];
@@ -2929,17 +2969,19 @@ export const DayView = memo(function DayView({
                       return (
                         <div
                           key={`today-task-${task.id}`}
-                          className={`ios-glass-tile rounded-[22px] px-3.5 py-2.5 transition-opacity ${
+                          className={`animate-card-cascade ios-glass-tile rounded-[22px] px-3.5 py-2.5 transition-opacity ${
                             isDone ? 'opacity-65' : 'opacity-100'
                           }`}
+                          style={{ '--stagger-i': tIdx } as React.CSSProperties}
                         >
                           <div className="flex items-center justify-between gap-2.5">
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
                                 if (!isDone) {
                                   haptics.success();
                                   triggerFxFlash(task.id);
+                                  emitWaterSplashAtElement(e.currentTarget);
                                   const r = computeTaskReward(task, {
                                     alreadySlotRewarded: rewardedTaskIds.has(task.id),
                                   });
@@ -3135,19 +3177,21 @@ export const DayView = memo(function DayView({
                     No deadlines queued. Add a due date in Quick Add, Planner, or Missed.
                   </div>
                 ) : (
-                  upcomingDeadlines.map((dl) => {
+                  upcomingDeadlines.map((dl, dlIdx) => {
                     const meta = SUBJECT_META[dl.subject];
                     const checkStyle = SUBJECT_CHECK_STYLE[dl.subject];
                     return (
                       <div
                         key={`dl-${dl.kind}-${dl.id}`}
-                        className="ios-glass-tile flex items-center justify-between gap-2.5 rounded-[22px] px-3.5 py-2.5"
+                        className="animate-card-cascade ios-glass-tile flex items-center justify-between gap-2.5 rounded-[22px] px-3.5 py-2.5"
+                        style={{ '--stagger-i': dlIdx } as React.CSSProperties}
                       >
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
                             haptics.success();
                             triggerFxFlash(dl.id);
+                            emitWaterSplashAtElement(e.currentTarget);
                             if (dl.kind === 'missed') {
                               const item = missedItems.find((m) => m.id === dl.id);
                               const r = item
@@ -3292,14 +3336,15 @@ export const DayView = memo(function DayView({
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={(e) =>
                     triggerCompleteToggle(
                       todayISO,
                       todaySpotlight.slot,
                       todayCompletedIds.includes(todaySpotlight.slot.id),
+                      e.currentTarget,
                     )
                   }
-                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-transform duration-100 active:scale-95 ${
+                  className={`tactile-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
                     todayCompletedIds.includes(todaySpotlight.slot.id)
                       ? 'bg-emerald-600 text-white'
                       : 'bg-blue-600 text-white dark:bg-blue-500'
@@ -3316,7 +3361,7 @@ export const DayView = memo(function DayView({
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-950/12 dark:bg-white/15">
                   <div
                     style={{ width: `${todaySpotlight.elapsedPct}%` }}
-                    className="h-full rounded-full bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-400"
+                    className="liquid-bar liquid-fill-wave h-full rounded-full bg-gradient-to-r from-blue-600 via-cyan-400 to-emerald-400"
                   />
                 </div>
               )}
@@ -3338,22 +3383,23 @@ export const DayView = memo(function DayView({
                 </button>
               </div>
             ) : (
-              upcomingClasses.slice(0, 3).map((item) => {
+              upcomingClasses.slice(0, 3).map((item, ucIdx) => {
                 const meta = getSlotVisualMeta(item.slot);
                 const school = isSchoolSlot(item.slot);
                 const checkCls = getSlotCheckStyle(item.slot, item.isDone);
                 return (
                   <div
                     key={`${item.dateISO}-${item.slot.id}`}
-                    className={`relative flex items-center justify-between gap-3 overflow-hidden rounded-[22px] border px-3.5 py-2 ${
+                    className={`animate-card-cascade relative flex items-center justify-between gap-3 overflow-hidden rounded-[22px] border px-3.5 py-2 ${
                       getSlotGlassClass(item.slot)
                     } ${item.isDone ? 'opacity-65' : 'opacity-100'}`}
+                    style={{ '--stagger-i': ucIdx } as React.CSSProperties}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          triggerCompleteToggle(item.dateISO, item.slot, item.isDone)
+                        onClick={(e) =>
+                          triggerCompleteToggle(item.dateISO, item.slot, item.isDone, e.currentTarget)
                         }
                         aria-label={`Mark ${item.slot.title} complete`}
                         className={`tactile-press relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors before:absolute before:-inset-2 before:content-[''] ${checkCls}`}
