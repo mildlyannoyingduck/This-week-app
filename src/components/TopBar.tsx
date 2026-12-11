@@ -8,8 +8,8 @@ import { memo, useState } from 'react';
 import { SUBJECT_META } from '../data/previewData';
 import { CrestFrameId, LeagueId, SubjectId } from '../types';
 import { haptics } from '../utils/haptics';
-import { useRollingNumber } from '../utils/liquidMotion';
 import { CrystalPaletteIcon, CrystalShieldIcon } from './CrystalIcons';
+import { RollingNumber } from './FluidControls';
 import { LEAGUE_AURA_STYLE, LeagueCrest } from './LeagueCrest';
 
 interface TopBarProps {
@@ -52,7 +52,6 @@ export const TopBar = memo(function TopBar({
   onOpenLiveBanner,
 }: TopBarProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const animatedXp = useRollingNumber(xp, 480);
   const subjMeta = liveBannerSubject ? SUBJECT_META[liveBannerSubject] : null;
   const aura = LEAGUE_AURA_STYLE[currentLeague];
 
@@ -67,8 +66,8 @@ export const TopBar = memo(function TopBar({
 
   return (
     <header className="ios-glass-topbar sticky top-0 z-30 transition-colors duration-200">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1 px-2 sm:gap-2 sm:px-6">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => {
@@ -80,7 +79,7 @@ export const TopBar = memo(function TopBar({
           >
             <LeagueCrest league={currentLeague} frame={crestFrame} size="xs" withAura />
             <span
-              className="font-brand bg-clip-text text-[16.5px] font-bold tracking-tight text-transparent whitespace-nowrap sm:text-[18px]"
+              className="font-brand bg-clip-text text-[15px] font-bold tracking-tight text-transparent whitespace-nowrap sm:text-[18px]"
               style={{
                 backgroundImage:
                   'linear-gradient(90deg, #10B981 0%, #22D3EE 52%, #F59E0B 100%)',
@@ -119,7 +118,7 @@ export const TopBar = memo(function TopBar({
               onOpenBlockerPreview();
             }}
             aria-label={blockerActive ? 'Focus lock active' : 'Open focus lock'}
-            className={`ios-glass tactile-press relative inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:h-[38px] sm:px-3 ${
+            className={`ios-glass tactile-press relative inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-semibold whitespace-nowrap shrink-0 sm:h-[38px] sm:gap-1.5 sm:px-3 ${
               blockerActive
                 ? '!border-emerald-400/75 !bg-emerald-500/20 text-emerald-900 dark:text-emerald-200'
                 : 'text-[#07142B] dark:text-sky-50'
@@ -151,14 +150,14 @@ export const TopBar = memo(function TopBar({
             }}
             aria-label="Open Kithnuka XP Arena"
             aria-pressed={abilitiesOpen}
-            className={`ios-glass tactile-press relative inline-flex h-9 items-center gap-1 rounded-full px-2 text-[11px] font-bold whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:h-[38px] sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+            className={`ios-glass tactile-press relative inline-flex h-8 items-center gap-1 rounded-full px-2 text-[11px] font-bold whitespace-nowrap shrink-0 sm:h-[38px] sm:gap-1.5 sm:px-2.5 sm:text-xs ${
               abilitiesOpen
                 ? '!border-cyan-400/85 !bg-sky-600 text-white dark:!border-cyan-300/80 dark:!bg-cyan-400 dark:text-[#04143B]'
                 : `${aura.ringBorder} text-[#07142B] dark:text-sky-50`
             }`}
           >
             <LeagueCrest league={currentLeague} frame={crestFrame} size="xs" />
-            <span className="tabular-nums">{animatedXp} XP</span>
+            <RollingNumber value={xp} suffix=" XP" durationMs={420} className="tabular-nums" />
             {(rushActive || readyBountiesCount > 0) && (
               <span
                 aria-label={rushActive ? '2x Rush Active' : 'Bounty ready'}
@@ -176,7 +175,7 @@ export const TopBar = memo(function TopBar({
             onClick={handleFullReload}
             aria-label="Refresh app"
             title="Refresh App"
-            className="ios-glass tactile-press relative inline-flex h-9 w-9 items-center justify-center rounded-full text-[#07142B] before:absolute before:-inset-1 before:content-[''] dark:text-sky-50 sm:h-[38px] sm:w-[38px]"
+            className="ios-glass tactile-press relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#07142B] dark:text-sky-50 sm:h-[38px] sm:w-[38px]"
           >
             <RotateCw
               className={`h-4 w-4 transition-transform duration-300 ${
@@ -193,7 +192,7 @@ export const TopBar = memo(function TopBar({
             }}
             aria-label="Appearance studio, transparency and real backup"
             aria-pressed={appearanceOpen}
-            className={`ios-glass tactile-press relative inline-flex h-9 w-9 items-center justify-center rounded-full before:absolute before:-inset-1 before:content-[''] sm:h-[38px] sm:w-[38px] ${
+            className={`ios-glass tactile-press relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-[38px] sm:w-[38px] ${
               appearanceOpen
                 ? '!border-cyan-400/80 studio-accent-bg text-white'
                 : 'studio-accent-text'
@@ -209,18 +208,21 @@ export const TopBar = memo(function TopBar({
               onToggleTheme();
             }}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to night mode'}
-            className="ios-glass tactile-press relative inline-flex h-9 w-9 items-center justify-center overflow-hidden rounded-full text-[#07142B] before:absolute before:-inset-1 before:content-[''] dark:text-sky-50 sm:h-[38px] sm:w-[38px]"
+            aria-pressed={!isDark}
+            className="ios-glass tactile-press relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#07142B] dark:text-sky-50 sm:h-[38px] sm:w-[38px]"
           >
-            <Sun
-              className={`absolute h-4 w-4 text-cyan-200 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isDark ? 'rotate-0 scale-100 opacity-100' : '-rotate-90 scale-50 opacity-0'
-              }`}
-            />
-            <Moon
-              className={`absolute h-4 w-4 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isDark ? 'rotate-90 scale-50 opacity-0' : 'rotate-0 scale-100 opacity-100'
-              }`}
-            />
+            <span className="relative flex h-4 w-4 items-center justify-center overflow-hidden">
+              <Sun
+                className={`absolute h-4 w-4 text-amber-300 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  isDark ? 'rotate-0 scale-100 opacity-100' : '-rotate-90 scale-50 opacity-0'
+                }`}
+              />
+              <Moon
+                className={`absolute h-4 w-4 text-[#07142B] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  isDark ? 'rotate-90 scale-50 opacity-0' : 'rotate-0 scale-100 opacity-100'
+                }`}
+              />
+            </span>
           </button>
         </div>
       </div>

@@ -542,9 +542,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
-  // Direct-DOM Finger-Tracking Swipe (disabled on Timetable & while dragging slots)
+  // Direct-DOM Finger-Tracking Swipe (supports upper area & grid boundary swipes on Timetable)
   const mainRef = useRef<HTMLElement>(null);
-  const swipeStartRef = useRef<{ x: number; y: number; lockedAxis: 'x' | 'y' | null } | null>(null);
+  const swipeStartRef = useRef<{
+    x: number;
+    y: number;
+    lockedAxis: 'x' | 'y' | null;
+    gridEl: HTMLElement | null;
+    gridStartLeft: number;
+    canSwipeRightFromEdge: boolean;
+    canSwipeLeftFromEdge: boolean;
+  } | null>(null);
   const swipeCleanupTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -561,44 +569,66 @@ export default function App() {
     if (swipeCleanupTimerRef.current) {
       window.clearTimeout(swipeCleanupTimerRef.current);
     }
-    el.style.transition = 'transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1)';
+    el.style.transition = 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1)';
     el.style.transform = '';
     swipeCleanupTimerRef.current = window.setTimeout(() => {
       if (mainRef.current) mainRef.current.style.transition = '';
-    }, 290);
+    }, 270);
   };
 
   const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (activeTab === 'timetable' || isTimetableDragging || e.touches.length !== 1) return;
+    if (isTimetableDragging || e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('input[type="range"], [data-no-tab-swipe]')) {
       swipeStartRef.current = null;
       return;
     }
+    const gridEl = target?.closest('[data-grid-swipe-area]') as HTMLElement | null;
+    let gridStartLeft = 0;
+    let canSwipeRightFromEdge = true;
+    let canSwipeLeftFromEdge = true;
+    if (gridEl) {
+      const maxScroll = Math.max(0, gridEl.scrollWidth - gridEl.clientWidth);
+      gridStartLeft = gridEl.scrollLeft;
+      if (maxScroll > 4) {
+        canSwipeRightFromEdge = gridStartLeft <= 4;
+        canSwipeLeftFromEdge = gridStartLeft >= maxScroll - 4;
+      }
+    }
     swipeStartRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
       lockedAxis: null,
+      gridEl,
+      gridStartLeft,
+      canSwipeRightFromEdge,
+      canSwipeLeftFromEdge,
     };
   };
 
   const handleTouchMove = (e: TouchEvent<HTMLElement>) => {
-    if (
-      activeTab === 'timetable' ||
-      isTimetableDragging ||
-      !swipeStartRef.current ||
-      e.touches.length !== 1
-    ) {
+    if (isTimetableDragging || !swipeStartRef.current || e.touches.length !== 1) {
       return;
     }
-    if (swipeStartRef.current.lockedAxis === 'y') return;
+    const st = swipeStartRef.current;
+    if (st.lockedAxis === 'y') return;
 
-    const dx = e.touches[0].clientX - swipeStartRef.current.x;
-    const dy = e.touches[0].clientY - swipeStartRef.current.y;
+    const dx = e.touches[0].clientX - st.x;
+    const dy = e.touches[0].clientY - st.y;
 
-    if (!swipeStartRef.current.lockedAxis) {
+    if (!st.lockedAxis) {
       if (Math.abs(dx) > 22 && Math.abs(dx) > Math.abs(dy) * 1.65) {
-        swipeStartRef.current.lockedAxis = 'x';
+        if (st.gridEl) {
+          const gridScrolled = Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 3;
+          const allowedBoundary =
+            (dx > 0 && st.canSwipeRightFromEdge) ||
+            (dx < 0 && st.canSwipeLeftFromEdge);
+          if (gridScrolled || !allowedBoundary) {
+            swipeStartRef.current = null;
+            return;
+          }
+        }
+        st.lockedAxis = 'x';
         if (mainRef.current) {
           if (swipeCleanupTimerRef.current) {
             window.clearTimeout(swipeCleanupTimerRef.current);
@@ -607,14 +637,19 @@ export default function App() {
           mainRef.current.style.transition = 'none';
         }
       } else if (Math.abs(dy) > 12) {
-        swipeStartRef.current.lockedAxis = 'y';
+        st.lockedAxis = 'y';
         return;
       } else {
         return;
       }
     }
 
-    if (swipeStartRef.current.lockedAxis === 'x' && mainRef.current) {
+    if (st.lockedAxis === 'x' && mainRef.current) {
+      if (st.gridEl && Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 4) {
+        swipeStartRef.current = null;
+        resetMainTransform();
+        return;
+      }
       const currIdx = TAB_ORDER.indexOf(activeTab);
       const atLeftEdge = currIdx === 0 && dx > 0;
       const atRightEdge = currIdx === TAB_ORDER.length - 1 && dx < 0;
@@ -625,12 +660,7 @@ export default function App() {
   };
 
   const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
-    if (
-      activeTab === 'timetable' ||
-      isTimetableDragging ||
-      !swipeStartRef.current ||
-      e.changedTouches.length !== 1
-    ) {
+    if (isTimetableDragging || !swipeStartRef.current || e.changedTouches.length !== 1) {
       swipeStartRef.current = null;
       resetMainTransform();
       return;
@@ -668,11 +698,8 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (isDark) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.classList.toggle('dark', isDark);
+    root.style.colorScheme = isDark ? 'dark' : 'light';
     saveThemeDark(isDark);
   }, [isDark]);
 
@@ -3661,7 +3688,9 @@ export default function App() {
 
   const bgHex =
     effStudio.auroraTheme === 'custom'
-      ? effStudio.customBgHex
+      ? isDark
+        ? effStudio.customBgHex
+        : activeAurora.lightBg
       : isDark
         ? activeAurora.darkBg
         : activeAurora.lightBg;

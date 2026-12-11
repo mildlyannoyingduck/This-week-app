@@ -1779,6 +1779,7 @@ export const TimetableView = memo(function TimetableView({
                                   {!slot.rescheduleLocked && (
                                     <button
                                       type="button"
+                                      data-no-tab-swipe="true"
                                       aria-label={`Drag ${slot.title}`}
                                       onClick={(e) => e.stopPropagation()}
                                       onPointerDown={(e) => {
@@ -1818,6 +1819,8 @@ export const TimetableView = memo(function TimetableView({
         <div className="ios-glass-hero mt-4 overflow-hidden rounded-[34px]">
             <div
               ref={!horizontalOpen ? gridScrollRef : undefined}
+              data-grid-swipe-area="true"
+              data-no-tab-swipe={activeDrag ? 'true' : undefined}
               className={`sheet-scroll max-h-[66dvh] overscroll-contain no-scrollbar ${
                 activeDrag ? 'overflow-hidden touch-none' : 'overflow-auto'
               }`}
@@ -2051,6 +2054,7 @@ export const TimetableView = memo(function TimetableView({
                                   )}
                                   {!slot.rescheduleLocked && (
                                     <span
+                                      data-no-tab-swipe="true"
                                       aria-label={`Drag handle for ${slot.title}`}
                                       onClick={(e) => e.stopPropagation()}
                                       onPointerDown={(e) => {

@@ -91,7 +91,8 @@ import {
   toISODate,
 } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
-import { emitWaterSplashAtElement, useRollingNumber } from '../utils/liquidMotion';
+import { emitWaterSplashAtElement } from '../utils/liquidMotion';
+import { RollingNumber } from './FluidControls';
 import {
   ACCENT_PRESETS,
   computeMissedItemReward,
@@ -1098,9 +1099,6 @@ export const DayView = memo(function DayView({
   }, [papers]);
 
   const activeTelemetry = analysisMode === 'weekly' ? currentWeekTelemetry : selectedDayTelemetry;
-  const animatedPct = useRollingNumber(activeTelemetry.completionPct, 520);
-  const animatedStudied = useRollingNumber(activeTelemetry.studiedMins, 520);
-  const animatedXp = useRollingNumber(progression.xp, 520);
   const ringRadius = 33;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const clampedCompletionPct = Math.max(0, Math.min(100, activeTelemetry.completionPct));
@@ -1808,9 +1806,12 @@ export const DayView = memo(function DayView({
                     </>
                   )}
                 </svg>
-                <span className="tabular-nums absolute text-base font-bold text-[#07142B] dark:text-white">
-                  {animatedPct}%
-                </span>
+                <RollingNumber
+                  value={activeTelemetry.completionPct}
+                  suffix="%"
+                  durationMs={460}
+                  className="tabular-nums absolute text-base font-bold text-[#07142B] dark:text-white"
+                />
               </div>
 
               <div
@@ -1858,9 +1859,13 @@ export const DayView = memo(function DayView({
                 )}
 
                 <h2 className="tabular-nums mt-0.5 text-xl font-bold tracking-tight text-[#07142B] dark:text-white">
-                  {animatedStudied > 0
-                    ? `${formatDuration(animatedStudied)} studied`
-                    : '0m studied'}
+                  <RollingNumber
+                    value={activeTelemetry.studiedMins}
+                    durationMs={460}
+                    format={(mins) =>
+                      mins > 0 ? `${formatDuration(mins)} studied` : '0m studied'
+                    }
+                  />
                 </h2>
                 <p className="tabular-nums mt-0.5 text-xs text-[#0B234A]/72 dark:text-sky-100/80">
                   {activeTelemetry.doneSlots}/{activeTelemetry.totalSlots} slots done ·{' '}
@@ -1893,7 +1898,12 @@ export const DayView = memo(function DayView({
                 className="ios-glass-control tactile-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-[11px] font-bold text-[#07142B] dark:text-sky-50"
               >
                 <Gem className="h-3 w-3 text-cyan-500" />
-                <span className="tabular-nums">{animatedXp} XP</span>
+                <RollingNumber
+                  value={progression.xp}
+                  suffix=" XP"
+                  durationMs={460}
+                  className="tabular-nums"
+                />
                 <span className="opacity-45">·</span>
                 <Flame className="h-3 w-3 text-orange-500" />
                 <span className="tabular-nums">{progression.streakDays}d</span>

@@ -3,10 +3,15 @@
 
 @layer base {
   html {
+    color-scheme: light;
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
     overscroll-behavior-x: contain;
+  }
+
+  html.dark {
+    color-scheme: dark;
   }
 
   button,
@@ -169,8 +174,8 @@
 }
 
 .ios-glass-strong {
-  backdrop-filter: url(#liquid-lens-dock) blur(20px) saturate(205%);
-  -webkit-backdrop-filter: blur(20px) saturate(205%);
+  backdrop-filter: blur(16px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
   background-image:
     linear-gradient(
       124deg,
@@ -258,8 +263,8 @@
 /* Sculpted Maximum Optical Refraction Hero Stage */
 .ios-glass-hero {
   position: relative;
-  backdrop-filter: url(#liquid-lens-dramatic) blur(22px) saturate(215%);
-  -webkit-backdrop-filter: blur(22px) saturate(215%);
+  backdrop-filter: blur(18px) saturate(190%);
+  -webkit-backdrop-filter: blur(18px) saturate(190%);
   background-image:
     linear-gradient(
       120deg,
@@ -308,7 +313,7 @@
     inset 0 -3px 5px rgba(16, 185, 129, 0.22);
 }
 
-/* Prismatic Tri-Science Chromatic Edge Rim helper */
+/* Prismatic Tri-Science Chromatic Edge Rim helper (lightweight GPU-friendly rim) */
 .ios-glass-prism-rim {
   position: relative;
 }
@@ -317,24 +322,21 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.5px;
   pointer-events: none;
-  background: linear-gradient(
-    130deg,
-    rgba(16, 185, 129, 0.78) 0%,
-    rgba(34, 211, 238, 0.85) 42%,
-    rgba(255, 255, 255, 0.92) 55%,
-    rgba(245, 158, 11, 0.82) 100%
-  );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0.72;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+    inset 1.5px 0 0 rgba(16, 185, 129, 0.34),
+    inset -1.5px 0 0 rgba(245, 158, 11, 0.32),
+    inset 0 -1.5px 0 rgba(34, 211, 238, 0.38);
+  opacity: 0.85;
 }
 .dark .ios-glass-prism-rim::before {
-  opacity: 0.86;
+  box-shadow:
+    inset 0 1.5px 0 rgba(224, 247, 254, 0.52),
+    inset 1.5px 0 0 rgba(52, 211, 153, 0.36),
+    inset -1.5px 0 0 rgba(251, 191, 36, 0.34),
+    inset 0 -1.5px 0 rgba(103, 232, 249, 0.40);
+  opacity: 0.9;
 }
 
 .ios-glass-gap {
@@ -733,8 +735,8 @@
 
 /* Arctic Optical Chrome Bars (TopBar, Floating Lens Dock, Modal) */
 .ios-glass-topbar {
-  backdrop-filter: url(#liquid-lens-dock) blur(20px) saturate(205%);
-  -webkit-backdrop-filter: blur(20px) saturate(205%);
+  backdrop-filter: blur(16px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(185%);
   background-image:
     linear-gradient(
       120deg,
@@ -773,8 +775,8 @@
 }
 
 .ios-glass-dock {
-  backdrop-filter: url(#liquid-lens-dock) blur(22px) saturate(215%);
-  -webkit-backdrop-filter: blur(22px) saturate(215%);
+  backdrop-filter: blur(18px) saturate(195%);
+  -webkit-backdrop-filter: blur(18px) saturate(195%);
   background-image:
     linear-gradient(
       125deg,
@@ -819,8 +821,8 @@
 }
 
 .ios-glass-modal {
-  backdrop-filter: url(#liquid-lens-dramatic) blur(22px) saturate(210%);
-  -webkit-backdrop-filter: blur(22px) saturate(210%);
+  backdrop-filter: blur(18px) saturate(195%);
+  -webkit-backdrop-filter: blur(18px) saturate(195%);
   background-image:
     linear-gradient(
       130deg,
@@ -927,6 +929,7 @@
 .a07-perf .animate-orb-b,
 .a07-perf .animate-spin-cw,
 .a07-perf .animate-spin-ccw,
+.a07-perf .animate-card-cascade,
 .a07-perf .liquid-fill-wave::after,
 .a07-perf .water-meniscus-drift {
   animation: none !important;
@@ -1104,74 +1107,55 @@
 @keyframes overlayEnter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.972);
-  }
-  65% {
-    opacity: 1;
-    transform: translate3d(0, -2px, 0) scale(1.003);
+    transform: translate3d(0, 18px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes tabEnterRight {
   0% {
     opacity: 0;
-    transform: translate3d(32px, 6px, 0) scale(0.976);
-  }
-  65% {
-    opacity: 1;
-    transform: translate3d(-2px, 0, 0) scale(1.003);
+    transform: translate3d(24px, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes tabEnterLeft {
   0% {
     opacity: 0;
-    transform: translate3d(-32px, 6px, 0) scale(0.976);
-  }
-  65% {
-    opacity: 1;
-    transform: translate3d(2px, 0, 0) scale(1.003);
+    transform: translate3d(-24px, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes panelFadeSlide {
   0% {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.985);
-  }
-  68% {
-    opacity: 1;
-    transform: translate3d(0, -1px, 0) scale(1.002);
+    transform: translate3d(0, 10px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes checkPop {
   0% {
-    transform: scale(0.55);
-    opacity: 0.4;
+    transform: scale(0.6);
+    opacity: 0.45;
   }
-  52% {
-    transform: scale(1.24);
+  58% {
+    transform: scale(1.2);
     opacity: 1;
-  }
-  78% {
-    transform: scale(0.94);
   }
   100% {
     transform: scale(1);
@@ -1182,14 +1166,11 @@
 @keyframes xpFloatUp {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.84);
+    transform: translate3d(0, 10px, 0) scale(0.88);
   }
-  22% {
+  25% {
     opacity: 1;
-    transform: translate3d(0, -2px, 0) scale(1.08);
-  }
-  42% {
-    transform: translate3d(0, -6px, 0) scale(1);
+    transform: translate3d(0, -2px, 0) scale(1.04);
   }
   80% {
     opacity: 1;
@@ -1197,22 +1178,18 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -22px, 0) scale(0.94);
+    transform: translate3d(0, -20px, 0) scale(0.95);
   }
 }
 
 @keyframes cardCascadeIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, 20px, 0) scale(0.982);
-  }
-  66% {
-    opacity: 1;
-    transform: translate3d(0, -1.5px, 0) scale(1.003);
+    transform: translate3d(0, 10px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1250,11 +1227,11 @@
 
 @keyframes springPop {
   0% {
-    transform: translate3d(0, 18px, 0) scale(0.86);
+    transform: translate3d(0, 14px, 0) scale(0.9);
     opacity: 0;
   }
-  62% {
-    transform: translate3d(0, -2px, 0) scale(1.02);
+  65% {
+    transform: translate3d(0, -2px, 0) scale(1.015);
     opacity: 1;
   }
   100% {
@@ -1278,56 +1255,48 @@
 }
 
 .animate-sheet-in {
-  animation: sheetSlideIn 360ms var(--ease-viscous) backwards;
-  will-change: transform, opacity;
+  animation: sheetSlideIn 300ms var(--ease-viscous) backwards;
 }
 
 .animate-sheet-out {
-  animation: sheetSlideOut 220ms cubic-bezier(0.4, 0, 0.8, 0.6) forwards;
-  will-change: transform, opacity;
+  animation: sheetSlideOut 200ms cubic-bezier(0.4, 0, 0.8, 0.6) forwards;
 }
 
 .animate-scrim-in {
-  animation: scrimFadeIn 260ms var(--ease-viscous) backwards;
+  animation: scrimFadeIn 220ms var(--ease-viscous) backwards;
 }
 
 .animate-scrim-out {
-  animation: scrimFadeOut 210ms ease-out forwards;
+  animation: scrimFadeOut 180ms ease-out forwards;
 }
 
 .animate-water-bubble-in {
-  animation: waterBubbleIn 370ms var(--ease-water-glide) backwards;
-  will-change: transform, opacity;
+  animation: waterBubbleIn 290ms var(--ease-water-glide) backwards;
 }
 
 .animate-water-bubble-out {
-  animation: waterBubbleOut 185ms cubic-bezier(0.4, 0, 0.9, 0.5) forwards;
-  will-change: transform, opacity;
+  animation: waterBubbleOut 170ms cubic-bezier(0.4, 0, 0.9, 0.5) forwards;
 }
 
 .animate-overlay-in {
-  animation: overlayEnter 360ms var(--ease-viscous) backwards;
-  will-change: transform, opacity;
+  animation: overlayEnter 250ms var(--ease-viscous) backwards;
 }
 
 .animate-tab-right {
-  animation: tabEnterRight 350ms var(--ease-water-glide) backwards;
-  will-change: transform, opacity;
+  animation: tabEnterRight 250ms var(--ease-viscous) backwards;
 }
 
 .animate-tab-left {
-  animation: tabEnterLeft 350ms var(--ease-water-glide) backwards;
-  will-change: transform, opacity;
+  animation: tabEnterLeft 250ms var(--ease-viscous) backwards;
 }
 
 .animate-panel-in {
-  animation: panelFadeSlide 310ms var(--ease-water-glide) backwards;
-  will-change: transform, opacity;
+  animation: panelFadeSlide 220ms var(--ease-viscous) backwards;
 }
 
 .animate-card-cascade {
-  animation: cardCascadeIn 380ms var(--ease-water-glide) backwards;
-  animation-delay: calc(min(var(--stagger-i, 0), 10) * 38ms);
+  animation: cardCascadeIn 230ms var(--ease-viscous) backwards;
+  animation-delay: calc(min(var(--stagger-i, 0), 4) * 22ms);
 }
 
 .animate-glint-pass {
@@ -1392,8 +1361,7 @@
 }
 
 .animate-spring-pop {
-  animation: springPop 330ms var(--ease-water-glide) backwards;
-  will-change: transform, opacity;
+  animation: springPop 280ms var(--ease-water-glide) backwards;
 }
 
 .animate-check-pop {
@@ -1525,7 +1493,6 @@
 
 .animate-crystal-sweep {
   animation: crystalSweep 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
 }
 
 .animate-scanner-beam {

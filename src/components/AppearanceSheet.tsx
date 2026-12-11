@@ -109,7 +109,9 @@ export const AppearanceSheet = memo(function AppearanceSheet({
     effectiveStudio.auroraTheme === 'custom' ? effectiveStudio.customOrb2Hex : activeAurora.orb2;
   const previewBg =
     effectiveStudio.auroraTheme === 'custom'
-      ? effectiveStudio.customBgHex
+      ? isDark
+        ? effectiveStudio.customBgHex
+        : activeAurora.lightBg
       : isDark
         ? activeAurora.darkBg
         : activeAurora.lightBg;

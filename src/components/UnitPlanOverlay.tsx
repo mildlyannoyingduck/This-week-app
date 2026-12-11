@@ -606,10 +606,10 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
       role="dialog"
       aria-modal="true"
       aria-label={`${task.title} series view`}
-      className="animate-overlay-in sheet-scroll fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-[#E4F1FF] text-[#07142B] dark:bg-[#020612] dark:text-white"
+      className="animate-overlay-in fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#E4F1FF] text-[#07142B] dark:bg-[#020612] dark:text-white"
     >
       {/* Ambient Subject Prism Atmosphere */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
           className="animate-orb-a absolute -left-24 -top-24 h-96 w-96 rounded-full opacity-85"
           style={{ background: computed.stageTheme.orbA }}
@@ -622,7 +622,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
       </div>
 
       {/* Slim Sticky Command Top Bar */}
-      <header className="ios-glass-topbar sticky top-0 z-20 px-4 py-2.5 sm:px-6">
+      <header className="ios-glass-topbar relative z-20 shrink-0 px-4 py-2.5 sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-2.5">
           <button
             type="button"
@@ -672,7 +672,8 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
         </div>
       </header>
 
-      <div className="relative z-10 mx-auto max-w-4xl space-y-4 px-4 pb-32 pt-4 sm:px-6">
+      <div className="sheet-scroll relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto max-w-4xl space-y-4 px-4 pb-32 pt-4 sm:px-6">
         {/* 1. HERO SERIES CARD */}
         <section
           className={`ios-glass-hero ios-glass-prism-rim relative overflow-hidden rounded-[32px] border p-5 sm:p-6 ${computed.stageTheme.glowBorder}`}
@@ -1779,6 +1780,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
             </div>
           )}
         </section>
+        </div>
       </div>
 
       {/* Link Existing Standalone Session Sheet */}
@@ -1859,8 +1861,11 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
         </div>
       </CrystalSheet>
 
-      {/* Slim Floating Bottom Command Dock */}
-      <div className="pointer-events-none fixed bottom-3 left-3 right-3 z-30">
+      {/* Slim Pinned Floating Bottom Command Dock */}
+      <div
+        className="pointer-events-none absolute inset-x-3 z-30"
+        style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+      >
         <div className="ios-glass-dock ios-glass-prism-rim pointer-events-auto mx-auto flex max-w-2xl items-center gap-2 rounded-full p-2">
           <button
             type="button"

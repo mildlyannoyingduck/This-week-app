@@ -2,6 +2,85 @@ import { memo, ReactNode, TouchEvent, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { haptics } from '../utils/haptics';
 
+interface RollingNumberProps {
+  value: number;
+  durationMs?: number;
+  suffix?: string;
+  format?: (val: number) => string;
+  className?: string;
+}
+
+/**
+ * Zero-rerender requestAnimationFrame counter.
+ * Mutates leaf span textContent directly so heavy dashboards never re-render per frame.
+ */
+export const RollingNumber = memo(function RollingNumber({
+  value,
+  durationMs = 460,
+  suffix = '',
+  format,
+  className = '',
+}: RollingNumberProps) {
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const currentRef = useRef<number>(value);
+  const formatRef = useRef(format);
+  formatRef.current = format;
+
+  const renderVal = (n: number) =>
+    formatRef.current ? formatRef.current(n) : `${n}${suffix}`;
+
+  useEffect(() => {
+    const el = spanRef.current;
+    if (!el) {
+      currentRef.current = value;
+      return;
+    }
+
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || Math.abs(value - currentRef.current) < 0.5) {
+      currentRef.current = value;
+      el.textContent = renderVal(value);
+      return;
+    }
+
+    const from = currentRef.current;
+    const delta = value - from;
+    const start = performance.now();
+    let rafId: number | null = null;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 4);
+      const next = from + delta * eased;
+      currentRef.current = next;
+      if (spanRef.current) {
+        spanRef.current.textContent = renderVal(Math.round(next));
+      }
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        currentRef.current = value;
+        if (spanRef.current) {
+          spanRef.current.textContent = renderVal(value);
+        }
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [value, durationMs, suffix]);
+
+  return (
+    <span ref={spanRef} className={className}>
+      {renderVal(Math.round(currentRef.current))}
+    </span>
+  );
+});
+
 interface LiquidSwitchProps {
   checked: boolean;
   onToggle: () => void;

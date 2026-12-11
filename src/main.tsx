@@ -12,7 +12,9 @@ import {
 } from './utils/transparency';
 
 // Apply theme, transparency & Galaxy A07 60fps mode synchronously before Frame 0
-document.documentElement.classList.toggle('dark', loadThemeDark());
+const initialDark = loadThemeDark();
+document.documentElement.classList.toggle('dark', initialDark);
+document.documentElement.style.colorScheme = initialDark ? 'dark' : 'light';
 applyGlassTransparencyVars(loadGlassTransparency());
 applyA07PerfClass(loadCalmBackdrop());
 
