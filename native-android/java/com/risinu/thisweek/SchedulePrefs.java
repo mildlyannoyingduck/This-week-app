@@ -163,15 +163,36 @@ public final class SchedulePrefs {
                     endMin = 1440;
                 }
 
-                if (currentMin >= startMin && currentMin < endMin) {
+                String intStartStr = slot.optString("intervalStartTime", "");
+                String intEndStr = slot.optString("intervalEndTime", "");
+                int effectiveEndMin = endMin;
+                String effectiveEndStr = endTime;
+                if (!TextUtils.isEmpty(intStartStr) && !TextUtils.isEmpty(intEndStr)) {
+                    int intStartMin = toMinutes(intStartStr);
+                    int intEndMin = toMinutes(intEndStr);
+                    if ("00:00".equals(intEndStr) && intStartMin > 0) {
+                        intEndMin = 1440;
+                    }
+                    if (intStartMin >= startMin && intEndMin <= endMin && intStartMin < intEndMin && (intEndMin - intStartMin) < (endMin - startMin)) {
+                        if (currentMin >= intStartMin && currentMin < intEndMin) {
+                            continue;
+                        }
+                        if (currentMin < intStartMin) {
+                            effectiveEndMin = intStartMin;
+                            effectiveEndStr = intStartStr;
+                        }
+                    }
+                }
+
+                if (currentMin >= startMin && currentMin < effectiveEndMin) {
                     Calendar endCal = (Calendar) cal.clone();
-                    if (endMin >= 1440) {
+                    if (effectiveEndMin >= 1440) {
                         endCal.add(Calendar.DAY_OF_YEAR, 1);
                         endCal.set(Calendar.HOUR_OF_DAY, 0);
                         endCal.set(Calendar.MINUTE, 0);
                     } else {
-                        endCal.set(Calendar.HOUR_OF_DAY, endMin / 60);
-                        endCal.set(Calendar.MINUTE, endMin % 60);
+                        endCal.set(Calendar.HOUR_OF_DAY, effectiveEndMin / 60);
+                        endCal.set(Calendar.MINUTE, effectiveEndMin % 60);
                     }
                     endCal.set(Calendar.SECOND, 0);
                     endCal.set(Calendar.MILLISECOND, 0);
@@ -182,7 +203,7 @@ public final class SchedulePrefs {
                         String title = slot.optString("title", "Study Slot");
                         String subtitle = slot.optString("subtitle", "");
                         matchedReason = TextUtils.isEmpty(subtitle) ? title : (title + " · " + subtitle);
-                        matchedUntilLabel = formatTime12h(endTime);
+                        matchedUntilLabel = formatTime12h(effectiveEndStr);
                     }
                 }
             }

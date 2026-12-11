@@ -26,7 +26,7 @@ import {
   parseISODateLocal,
   WeekDayInfo,
 } from './dateUtils';
-import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from './timeUtils';
+import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './timeUtils';
 
 export type FridayWeekResolver =
   | FridayWeekMode
@@ -1096,11 +1096,11 @@ export function suggestLeastSelfStudyFocus(options: {
     const classSlots = subjWeekSlots.filter((s) => s.category === 'class');
 
     const selfStudyMins = selfStudySlots.reduce(
-      (acc, s) => acc + getDurationMinutes(s.startTime, s.endTime),
+      (acc, s) => acc + getEffectiveDurationMinutes(s),
       0,
     );
     const classMins = classSlots.reduce(
-      (acc, s) => acc + getDurationMinutes(s.startTime, s.endTime),
+      (acc, s) => acc + getEffectiveDurationMinutes(s),
       0,
     );
 

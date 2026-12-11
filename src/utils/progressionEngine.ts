@@ -23,7 +23,7 @@ import {
 } from '../types';
 import { isSchoolSlot } from '../data/previewData';
 import { addDaysISO, getMondayISOForDate, getTodayISO, getWeekDaysForOffset } from './dateUtils';
-import { getDurationMinutes } from './timeUtils';
+import { getEffectiveDurationMinutes } from './timeUtils';
 
 export const XP_RULES_VERSION = 2;
 export const ZENITH_FLOOR_XP = 5000;
@@ -298,9 +298,7 @@ export function computeSlotReward(
 } {
   const durationMins = Math.max(
     15,
-    slot.isUnscheduled && slot.plannedDurationMins
-      ? slot.plannedDurationMins
-      : getDurationMinutes(slot.startTime, slot.endTime),
+    getEffectiveDurationMinutes(slot),
   );
 
   if (slot.isRescueSlot) {
@@ -965,7 +963,7 @@ export function recalculateProgressionFromHistory(params: {
       const loggedMins = log.loggedMinutesBySlot?.[slotId] ?? 0;
       if (loggedMins <= 0) continue;
       const slot = slotMap.get(slotId);
-      const dur = slot ? Math.max(15, getDurationMinutes(slot.startTime, slot.endTime)) : 60;
+      const dur = slot ? Math.max(15, getEffectiveDurationMinutes(slot)) : 60;
       const full = slot ? computeSlotReward(slot, params.missedItems) : { xp: 45, cry: 18 };
       const ratio = Math.min(0.95, Math.max(0.15, loggedMins / dur));
       const partXp = Math.max(8, Math.round(full.xp * ratio));

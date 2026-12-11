@@ -4,7 +4,7 @@ import { sendNativeNotification } from '../native/thisWeekBridge';
 import { ActiveLockInfo, TimetableSlot } from '../types';
 import { getDayOfWeek, getTodayISO } from '../utils/dateUtils';
 import { loadNotifiedKeys, saveNotifiedKeys } from '../utils/storage';
-import { formatTime12h, toMinutes } from '../utils/timeUtils';
+import { formatTime12h, getSessionIntervalWindow, toMinutes } from '../utils/timeUtils';
 
 export interface UpcomingReminderToast {
   id: string;
@@ -48,22 +48,35 @@ function computeActiveLock(
   const activeSlot = slots.find((slot) => {
     if (slot.day !== todayDow || !slot.autoBlock || isSchoolSlot(slot)) return false;
     const startMin = toMinutes(slot.startTime);
-    const endMin = toMinutes(slot.endTime);
-    return currentMin >= startMin && currentMin < endMin;
+    const endMin = slot.endTime === '00:00' && startMin > 0 ? 1440 : toMinutes(slot.endTime);
+    if (currentMin < startMin || currentMin >= endMin) return false;
+    const iv = getSessionIntervalWindow(slot);
+    if (iv && currentMin >= iv.startMin && currentMin < iv.endMin) {
+      return false;
+    }
+    return true;
   });
 
   let slotEndMs = 0;
+  let slotUntilLabel = '';
   if (activeSlot) {
-    const [eh, em] = activeSlot.endTime.split(':').map(Number);
+    const iv = getSessionIntervalWindow(activeSlot);
+    const nextLockBoundary =
+      iv && currentMin < iv.startMin ? iv.startTime : activeSlot.endTime;
+    slotUntilLabel = formatTime12h(nextLockBoundary);
+    const startMin = toMinutes(activeSlot.startTime);
+    const boundaryMin =
+      nextLockBoundary === '00:00' && startMin > 0 ? 1440 : toMinutes(nextLockBoundary);
     const endDate = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate(),
-      eh,
-      em,
+      0,
+      0,
       0,
       0,
     );
+    endDate.setMinutes(boundaryMin);
     slotEndMs = endDate.getTime();
   }
 
@@ -73,7 +86,7 @@ function computeActiveLock(
     return {
       active: true,
       reason: `${activeSlot.title} · ${activeSlot.subtitle}`,
-      untilTimeLabel: formatTime12h(activeSlot.endTime),
+      untilTimeLabel: slotUntilLabel,
       untilTimestampMs: slotEndMs,
       source: 'auto-slot',
     };

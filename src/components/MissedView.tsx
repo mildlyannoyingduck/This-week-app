@@ -41,7 +41,7 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeMissedItemReward } from '../utils/progressionEngine';
 import { suggestMultiSessionPlan } from '../utils/schedulerEngine';
-import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
+import { formatDuration, formatTime12h, getEffectiveDurationMinutes } from '../utils/timeUtils';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 
@@ -142,7 +142,7 @@ function computeMissedStats(
   const timeline: MissedSlotEntry[] = [];
 
   for (const slot of linkedSlots) {
-    const dur = getDurationMinutes(slot.startTime, slot.endTime);
+    const dur = getEffectiveDurationMinutes(slot);
     const dateISO = resolveSlotDateISO(slot);
     if (completedSet.has(slot.id)) {
       completedCount += 1;

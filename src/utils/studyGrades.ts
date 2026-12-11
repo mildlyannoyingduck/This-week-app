@@ -17,7 +17,7 @@ import {
   FridayWeekResolver,
   isSlotActiveOnDate,
 } from './schedulerEngine';
-import { formatDuration, getDurationMinutes } from './timeUtils';
+import { formatDuration, getEffectiveDurationMinutes } from './timeUtils';
 
 export type StudyGradeLetter = 'S' | 'A' | 'B' | 'C' | 'D' | 'E' | 'CM';
 
@@ -251,7 +251,7 @@ export function computeDatePureMinutes(
   const completedPaperSubjects = new Set<string>();
 
   for (const s of daySlots) {
-    const dur = getDurationMinutes(s.startTime, s.endTime);
+    const dur = getEffectiveDurationMinutes(s);
     const school = isSchoolSlot(s);
     if (!school && s.category === 'class') {
       plannedClassMins += dur;

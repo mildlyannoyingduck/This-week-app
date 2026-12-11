@@ -156,6 +156,29 @@ let openSheetLockCount = 0;
 let savedBodyOverflow = '';
 
 /**
+ * Shared ref-counted body scroll lock across CrystalSheet and fullscreen overlays.
+ * Never saves 'hidden' as the restore value so overlapping modals can never strand a locked page.
+ */
+export function useBodyScrollLock(locked: boolean) {
+  useEffect(() => {
+    if (!locked || typeof document === 'undefined') return;
+    if (openSheetLockCount === 0) {
+      const cur = document.body.style.overflow;
+      savedBodyOverflow = cur === 'hidden' ? '' : cur;
+      document.body.style.overflow = 'hidden';
+    }
+    openSheetLockCount += 1;
+
+    return () => {
+      openSheetLockCount = Math.max(0, openSheetLockCount - 1);
+      if (openSheetLockCount === 0) {
+        document.body.style.overflow = savedBodyOverflow;
+      }
+    };
+  }, [locked]);
+}
+
+/**
  * Viewport-Portaled Modal / Bottom Sheet with fluid enter + exit glides:
  * - Portals into `document.body` so ancestor tab/panel transforms NEVER trap `position: fixed`.
  * - Flex-column `max-h-[86dvh]` layout with internal `overscroll-contain` scroll + optional pinned `footer`.
@@ -171,6 +194,9 @@ export function CrystalSheet({
 }: CrystalSheetProps) {
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const panelRef = useRef<HTMLDivElement>(null);
   const startYRef = useRef<number | null>(null);
@@ -192,30 +218,19 @@ export function CrystalSheet({
     return () => window.clearTimeout(t);
   }, [open, rendered]);
 
-  useEffect(() => {
-    if (!open || typeof document === 'undefined') return;
-    if (openSheetLockCount === 0) {
-      savedBodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-    }
-    openSheetLockCount += 1;
+  useBodyScrollLock(open);
 
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      openSheetLockCount = Math.max(0, openSheetLockCount - 1);
-      if (openSheetLockCount === 0) {
-        document.body.style.overflow = savedBodyOverflow;
-      }
-    };
-  }, [open, onClose]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   if (!rendered || typeof document === 'undefined') return null;
 
@@ -245,7 +260,7 @@ export function CrystalSheet({
     deltaYRef.current = 0;
     if (dy > 76 || (dy > 32 && velocity > 0.45)) {
       haptics.tick();
-      onClose();
+      onCloseRef.current();
       return;
     }
     if (panelRef.current) {
@@ -262,7 +277,7 @@ export function CrystalSheet({
       onClick={(e) => {
         if (e.target === e.currentTarget && !closing) {
           haptics.tick();
-          onClose();
+          onCloseRef.current();
         }
       }}
     >
@@ -274,6 +289,7 @@ export function CrystalSheet({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
           className="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1 active:cursor-grabbing sm:hidden"
         >
           <div className="h-1.5 w-11 rounded-full bg-blue-950/22 dark:bg-sky-200/35" />

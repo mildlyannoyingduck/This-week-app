@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 import { BottomNav } from './components/BottomNav';
 import { DayView } from './components/DayView';
+import { useBodyScrollLock } from './components/FluidControls';
 import { LeagueCrest } from './components/LeagueCrest';
 import { LiquidRefractionDefs } from './components/LiquidRefractionDefs';
 import type { BounceBackApplyPayload } from './components/BounceBackSheet';
@@ -194,7 +195,7 @@ import {
   saveVaultToIndexedDB,
   ThisWeekBackupBundle,
 } from './utils/storage';
-import { formatDuration, getDurationMinutes, toMinutes } from './utils/timeUtils';
+import { formatDuration, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './utils/timeUtils';
 import {
   computeDailyGrindDuel,
   computeDatePureMinutes,
@@ -540,6 +541,14 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const swipeStartRef = useRef<{ x: number; y: number; lockedAxis: 'x' | 'y' | null } | null>(null);
   const swipeCleanupTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    swipeStartRef.current = null;
+    if (mainRef.current) {
+      mainRef.current.style.transition = '';
+      mainRef.current.style.transform = '';
+    }
+  }, [activeTab]);
 
   const resetMainTransform = () => {
     const el = mainRef.current;
@@ -1239,12 +1248,12 @@ export default function App() {
       });
 
       const plannedMinutes = daySlots.reduce(
-        (acc, s) => acc + getDurationMinutes(s.startTime, s.endTime),
+        (acc, s) => acc + getEffectiveDurationMinutes(s),
         0,
       );
       const completedMinutes = daySlots.reduce((acc, s) => {
         if (nextCompletedIds.includes(s.id)) {
-          return acc + getDurationMinutes(s.startTime, s.endTime);
+          return acc + getEffectiveDurationMinutes(s);
         }
         if (nextIncompleteIds.includes(s.id) && nextLoggedMap[s.id]) {
           return acc + nextLoggedMap[s.id];
@@ -1443,7 +1452,7 @@ export default function App() {
               );
               const completedMins = linkedMissedSlots.reduce((acc, s) => {
                 if (completedIdsAcrossLogs.has(s.id)) {
-                  return acc + getDurationMinutes(s.startTime, s.endTime);
+                  return acc + getEffectiveDurationMinutes(s);
                 }
                 return acc;
               }, 0);
@@ -2074,7 +2083,7 @@ export default function App() {
         if (s.id !== slotId) return s;
         const dur = Math.max(
           15,
-          s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime),
+          s.plannedDurationMins ?? getEffectiveDurationMinutes(s),
         );
         return {
           ...s,
@@ -2302,7 +2311,7 @@ export default function App() {
       }
       const dur = Math.max(
         30,
-        slot.plannedDurationMins ?? getDurationMinutes(slot.startTime, slot.endTime),
+        slot.plannedDurationMins ?? getEffectiveDurationMinutes(slot),
       );
       const baseTs = Date.now();
       const newTaskId = `series-from-slot-${baseTs}`;
@@ -3060,7 +3069,7 @@ export default function App() {
             const dupKey = `${slot.subject}::${title}`;
             if (existingKeys.has(dupKey)) return;
             existingKeys.add(dupKey);
-            const dur = getDurationMinutes(slot.startTime, slot.endTime);
+            const dur = getEffectiveDurationMinutes(slot);
             additions.push({
               id: `missed-bb-${nowMs}-${idx}`,
               category: 'recording',
@@ -3116,7 +3125,7 @@ export default function App() {
 
   const handleCheckInSplit = useCallback(
     (item: PendingCheckInItem, percentDone: number) => {
-      const dur = getDurationMinutes(item.slot.startTime, item.slot.endTime);
+      const dur = getEffectiveDurationMinutes(item.slot);
       const doneMins = Math.max(5, Math.round((dur * percentDone) / 100));
       const remainingMins = Math.max(15, dur - doneMins);
 
@@ -3179,7 +3188,7 @@ export default function App() {
 
   const handleCheckInMissedRescue = useCallback(
     (item: PendingCheckInItem) => {
-      const dur = getDurationMinutes(item.slot.startTime, item.slot.endTime);
+      const dur = getEffectiveDurationMinutes(item.slot);
       const pen = computeSlotPenalty(item.slot, missedItemsRef.current);
       const rescueWin = computeSlotReward(
         { ...item.slot, isRescueSlot: true },
@@ -3539,18 +3548,15 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  useBodyScrollLock(examCountdownOpen);
+
   useEffect(() => {
-    if (!examCountdownOpen || typeof document === 'undefined') return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!examCountdownOpen || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setExamCountdownOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prev;
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [examCountdownOpen]);
   const handleGoToTimetable = useCallback(() => handleSelectTab('timetable'), [handleSelectTab]);
   const handleGoToPlanner = useCallback(() => handleSelectTab('planner'), [handleSelectTab]);

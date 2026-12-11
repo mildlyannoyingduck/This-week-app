@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Coffee,
   GripVertical,
   Inbox,
   Layers,
@@ -76,7 +77,15 @@ import {
   minutesToHHMM,
   resolveFridayModeForWeek,
 } from '../utils/schedulerEngine';
-import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
+import {
+  computeDefaultIntervalWindow,
+  formatDuration,
+  formatTime12h,
+  getDurationMinutes,
+  getEffectiveDurationMinutes,
+  getSessionIntervalWindow,
+  toMinutes,
+} from '../utils/timeUtils';
 import { CrystalWandIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
@@ -348,9 +357,14 @@ export const TimetableView = memo(function TimetableView({
   const [showSlotMetaExtras, setShowSlotMetaExtras] = useState(false);
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('11:00');
+  const [hasInterval, setHasInterval] = useState(false);
+  const [intervalStartTime, setIntervalStartTime] = useState('09:30');
+  const [intervalEndTime, setIntervalEndTime] = useState('10:00');
   const [autoBlock, setAutoBlock] = useState(true);
 
-  const [clockTarget, setClockTarget] = useState<'start' | 'end' | null>(null);
+  const [clockTarget, setClockTarget] = useState<
+    'start' | 'end' | 'intervalStart' | 'intervalEnd' | null
+  >(null);
 
   // Physical Drag-and-Drop refs & state (supports normal + 90deg rotated landscape)
   const gridBodyRef = useRef<HTMLDivElement | null>(null);
@@ -397,7 +411,7 @@ export const TimetableView = memo(function TimetableView({
     };
 
     for (const s of filteredWeekSlots) {
-      const dur = getDurationMinutes(s.startTime, s.endTime);
+      const dur = getEffectiveDurationMinutes(s);
       totalMins += dur;
       perDayMins[s.day] += dur;
       if (isSchoolSlot(s)) schoolMins += dur;
@@ -460,6 +474,23 @@ export const TimetableView = memo(function TimetableView({
 
   const previewDuration = getDurationMinutes(startTime, endTime);
   const invalidTimeRange = previewDuration <= 0;
+  const activeIntervalWindow = useMemo(
+    () =>
+      !invalidTimeRange && hasInterval
+        ? getSessionIntervalWindow({
+            startTime,
+            endTime,
+            intervalStartTime,
+            intervalEndTime,
+          })
+        : null,
+    [invalidTimeRange, hasInterval, startTime, endTime, intervalStartTime, intervalEndTime],
+  );
+  const invalidIntervalRange = !invalidTimeRange && hasInterval && activeIntervalWindow === null;
+  const previewNetDuration = Math.max(
+    0,
+    previewDuration - (activeIntervalWindow?.durationMins ?? 0),
+  );
 
   const previewReward = computeSlotReward(
     {
@@ -467,6 +498,8 @@ export const TimetableView = memo(function TimetableView({
       day: formDay,
       startTime,
       endTime: invalidTimeRange ? startTime : endTime,
+      intervalStartTime: activeIntervalWindow?.startTime,
+      intervalEndTime: activeIntervalWindow?.endTime,
       category,
       subject: category === 'class' ? selectedPreset.subject : selfSubject,
       classPresetId: category === 'class' ? selectedPreset.id : undefined,
@@ -556,8 +589,12 @@ export const TimetableView = memo(function TimetableView({
     setSlotChecklistDraft('');
     setClassChecklistOpen(false);
     setShowSlotMetaExtras(false);
+    const defIv = computeDefaultIntervalWindow('08:00', '11:00');
     setStartTime('08:00');
     setEndTime('11:00');
+    setHasInterval(false);
+    setIntervalStartTime(defIv.intervalStartTime);
+    setIntervalEndTime(defIv.intervalEndTime);
     setAutoBlock(true);
     setClassDropdownOpen(false);
     setSheetOpen(true);
@@ -633,8 +670,13 @@ export const TimetableView = memo(function TimetableView({
         Boolean(slot.deadlineISO || (slot.importance && slot.importance !== 'medium')),
       );
     }
+    const existingIv = getSessionIntervalWindow(slot);
+    const fallbackIv = computeDefaultIntervalWindow(slot.startTime, slot.endTime);
     setStartTime(slot.startTime);
     setEndTime(slot.endTime);
+    setHasInterval(Boolean(existingIv));
+    setIntervalStartTime(existingIv?.startTime ?? fallbackIv.intervalStartTime);
+    setIntervalEndTime(existingIv?.endTime ?? fallbackIv.intervalEndTime);
     setAutoBlock(slot.autoBlock);
     setClassDropdownOpen(false);
     setSheetOpen(true);
@@ -705,7 +747,7 @@ export const TimetableView = memo(function TimetableView({
   };
 
   const handleSaveSlot = () => {
-    if (invalidTimeRange) return;
+    if (invalidTimeRange || invalidIntervalRange) return;
     haptics.success();
 
     const existingSlot = editingSlotId ? slots.find((s) => s.id === editingSlotId) : undefined;
@@ -719,7 +761,15 @@ export const TimetableView = memo(function TimetableView({
     const unitObj = !isSchoolChoice ? findSyllabusUnit(selfUnitId) : undefined;
     const cleanNotes = selfNote.trim();
     const cleanChecklist = !isSchoolChoice && slotChecklist.length > 0 ? slotChecklist : undefined;
-    const activeDurMins = getDurationMinutes(startTime, endTime);
+    const activeDurMins = Math.max(
+      15,
+      getEffectiveDurationMinutes({
+        startTime,
+        endTime,
+        intervalStartTime: activeIntervalWindow?.startTime,
+        intervalEndTime: activeIntervalWindow?.endTime,
+      }),
+    );
 
     const newSeriesId = !isSchoolChoice && seriesLinkId ? seriesLinkId : undefined;
     const newSeriesNextOrd =
@@ -763,6 +813,8 @@ export const TimetableView = memo(function TimetableView({
             day: effectiveDay,
             startTime,
             endTime,
+            intervalStartTime: activeIntervalWindow?.startTime,
+            intervalEndTime: activeIntervalWindow?.endTime,
             plannedDurationMins: activeDurMins,
             category: 'class',
             sessionKind: isSchoolChoice ? 'live' : classSessionKind,
@@ -795,6 +847,8 @@ export const TimetableView = memo(function TimetableView({
             day: effectiveDay,
             startTime,
             endTime,
+            intervalStartTime: activeIntervalWindow?.startTime,
+            intervalEndTime: activeIntervalWindow?.endTime,
             plannedDurationMins: activeDurMins,
             category: 'self-study',
             sessionKind: selfSessionKind,
@@ -1692,7 +1746,9 @@ export const TimetableView = memo(function TimetableView({
                                 </div>
                                 {heightPx >= 44 && (
                                   <p className="tabular-nums mt-0.5 truncate text-[9.5px] opacity-80">
-                                    {slot.startTime}–{slot.endTime} {isSlotDone ? '· ✓' : ''}
+                                    {slot.startTime}–{slot.endTime}
+                                    {getSessionIntervalWindow(slot) ? ' · Brk' : ''}
+                                    {isSlotDone ? ' · ✓' : ''}
                                   </p>
                                 )}
                               </div>
@@ -1978,14 +2034,36 @@ export const TimetableView = memo(function TimetableView({
                                   })()}
                                 </p>
                               )}
-                              {heightPx >= 54 && (
-                                <p className="tabular-nums mt-0.5 truncate text-[10px] opacity-75">
-                                  {slot.startTime}–{slot.endTime}
-                                  {(slot.checklist?.length ?? 0) > 0
-                                    ? ` · ✓${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length}`
-                                    : ''}
-                                </p>
-                              )}
+                              {heightPx >= 54 && (() => {
+                                const iv = getSessionIntervalWindow(slot);
+                                return (
+                                  <p className="tabular-nums mt-0.5 truncate text-[10px] opacity-75">
+                                    {slot.startTime}–{slot.endTime}
+                                    {iv ? ` · Brk ${iv.startTime}–${iv.endTime}` : ''}
+                                    {(slot.checklist?.length ?? 0) > 0
+                                      ? ` · ✓${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length}`
+                                      : ''}
+                                  </p>
+                                );
+                              })()}
+                              {(() => {
+                                const iv = getSessionIntervalWindow(slot);
+                                if (!iv || heightPx < 92) return null;
+                                const offsetPx = ((iv.startMin - startMin) / 60) * HOUR_HEIGHT;
+                                const ivHeightPx = Math.max(18, (iv.durationMins / 60) * HOUR_HEIGHT);
+                                if (offsetPx < 56 || offsetPx + ivHeightPx > heightPx - 6) return null;
+                                return (
+                                  <div
+                                    aria-hidden="true"
+                                    style={{ top: `${offsetPx}px`, height: `${ivHeightPx}px` }}
+                                    className="transit-hatch pointer-events-none absolute left-2.5 right-1 flex items-center justify-center border-y border-dashed border-sky-400/55 px-1.5 text-center dark:border-cyan-300/40"
+                                  >
+                                    <span className="tabular-nums truncate text-[9px] font-semibold text-sky-950/80 dark:text-cyan-100/90">
+                                      Break {iv.startTime}–{iv.endTime}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           );
                         })}
@@ -2063,7 +2141,8 @@ export const TimetableView = memo(function TimetableView({
                 className="animate-panel-in relative mt-4 space-y-2.5 pl-4 before:absolute before:bottom-4 before:left-1.5 before:top-4 before:w-[2px] before:rounded-full before:bg-gradient-to-b before:from-blue-400/55 before:via-cyan-400/45 before:to-blue-400/15"
               >
                 {daySlots.map((slot) => {
-                  const mins = getDurationMinutes(slot.startTime, slot.endTime);
+                  const mins = getEffectiveDurationMinutes(slot);
+                  const slotIv = getSessionIntervalWindow(slot);
                   const subj = getSlotVisualMeta(slot);
                   const school = isSchoolSlot(slot);
                   const tv = dayTravelVisuals[slot.id];
@@ -2191,6 +2270,7 @@ export const TimetableView = memo(function TimetableView({
                           </p>
                           <p className="text-[11px] text-[#0B234A]/70 dark:text-sky-100/75">
                             {formatDuration(mins)}
+                            {slotIv ? ` · ${formatDuration(slotIv.durationMins)} break` : ''}
                           </p>
                         </div>
                       </button>
@@ -2258,7 +2338,7 @@ export const TimetableView = memo(function TimetableView({
             )}
             <button
               type="button"
-              disabled={invalidTimeRange}
+              disabled={invalidTimeRange || invalidIntervalRange}
               onClick={handleSaveSlot}
               className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500 whitespace-nowrap"
             >
@@ -2274,7 +2354,12 @@ export const TimetableView = memo(function TimetableView({
         <div className="flex items-center justify-between">
           <div>
             <p className="text-xs text-[#0B234A]/70 dark:text-sky-200/75">
-              {formDay} · {invalidTimeRange ? 'Pick valid range' : formatDuration(previewDuration)}
+              {formDay} ·{' '}
+              {invalidTimeRange
+                ? 'Pick valid range'
+                : activeIntervalWindow
+                  ? `${formatDuration(previewNetDuration)} work · ${formatDuration(activeIntervalWindow.durationMins)} break`
+                  : formatDuration(previewDuration)}
             </p>
             <h2 className="text-lg font-semibold text-[#07142B] dark:text-white">
               {editingSlotId ? 'Edit Session' : 'Add Session'}
@@ -3396,6 +3481,82 @@ export const TimetableView = memo(function TimetableView({
           </div>
         </div>
 
+        {/* Optional Interval / Break inside Session */}
+        {!invalidTimeRange && (
+          <div className="ios-glass-control mt-3 rounded-[24px] px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex items-center gap-2">
+                <Coffee className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-300" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-medium text-[#07142B] dark:text-white">
+                    Interval / Break inside Session
+                  </span>
+                  <span className="block text-[10.5px] text-[#0B234A]/65 dark:text-sky-200/70">
+                    Excluded from working hours &amp; unlocks phone
+                  </span>
+                </div>
+              </div>
+              <LiquidSwitch
+                checked={hasInterval}
+                onToggle={() => {
+                  const next = !hasInterval;
+                  if (next) {
+                    const currentOk = getSessionIntervalWindow({
+                      startTime,
+                      endTime,
+                      intervalStartTime,
+                      intervalEndTime,
+                    });
+                    if (!currentOk) {
+                      const defIv = computeDefaultIntervalWindow(startTime, endTime);
+                      setIntervalStartTime(defIv.intervalStartTime);
+                      setIntervalEndTime(defIv.intervalEndTime);
+                    }
+                  }
+                  setHasInterval(next);
+                }}
+                ariaLabel="Toggle Session Interval"
+              />
+            </div>
+
+            {hasInterval && (
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/25 pt-3 dark:border-sky-300/15">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Interval Start
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setClockTarget('intervalStart')}
+                    className="ios-glass-tile tabular-nums mt-1 flex min-h-[42px] w-full items-center justify-between rounded-full px-3.5 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-[0.98] dark:text-white"
+                  >
+                    <span>{formatTime12h(intervalStartTime)}</span>
+                    <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-300" />
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Interval End
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setClockTarget('intervalEnd')}
+                    className="ios-glass-tile tabular-nums mt-1 flex min-h-[42px] w-full items-center justify-between rounded-full px-3.5 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-[0.98] dark:text-white"
+                  >
+                    <span>{formatTime12h(intervalEndTime)}</span>
+                    <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-300" />
+                  </button>
+                </div>
+                {invalidIntervalRange && (
+                  <p className="col-span-2 text-[11px] font-medium text-orange-600 dark:text-orange-300">
+                    Interval must fit cleanly inside {formatTime12h(startTime)} – {formatTime12h(endTime)}.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {invalidTimeRange ? (
           <p className="mt-2 px-2 text-xs font-medium text-orange-600 dark:text-orange-300">
             End time must be after start time.
@@ -3412,7 +3573,8 @@ export const TimetableView = memo(function TimetableView({
                   : previewReward.activityKind === 'recording'
                     ? 'Missed Recording Catch-Up'
                     : 'Active Self-Study'}{' '}
-              · {formatDuration(previewReward.durationMins)}
+              · {formatDuration(previewNetDuration)}
+              {activeIntervalWindow ? ` (${formatDuration(activeIntervalWindow.durationMins)} break)` : ''}
             </span>
             <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-300">
               +{previewReward.xp} XP · +{previewReward.cry}💎
@@ -3597,11 +3759,29 @@ export const TimetableView = memo(function TimetableView({
       {clockTarget !== null && (
         <GlassTimePicker
           open
-          label={clockTarget === 'start' ? 'Start Time' : 'End Time'}
-          value={clockTarget === 'start' ? startTime : endTime}
+          label={
+            clockTarget === 'start'
+              ? 'Start Time'
+              : clockTarget === 'end'
+                ? 'End Time'
+                : clockTarget === 'intervalStart'
+                  ? 'Interval Start'
+                  : 'Interval End'
+          }
+          value={
+            clockTarget === 'start'
+              ? startTime
+              : clockTarget === 'end'
+                ? endTime
+                : clockTarget === 'intervalStart'
+                  ? intervalStartTime
+                  : intervalEndTime
+          }
           onChange={(newVal) => {
             if (clockTarget === 'start') setStartTime(newVal);
             if (clockTarget === 'end') setEndTime(newVal);
+            if (clockTarget === 'intervalStart') setIntervalStartTime(newVal);
+            if (clockTarget === 'intervalEnd') setIntervalEndTime(newVal);
           }}
           onClose={() => setClockTarget(null)}
         />
@@ -3635,7 +3815,8 @@ export const TimetableView = memo(function TimetableView({
               ? taskById.get(peekSlot.linkedTaskId)
               : undefined;
             const unitObj = peekSlot.unitId ? findSyllabusUnit(peekSlot.unitId) : undefined;
-            const durMins = getDurationMinutes(peekSlot.startTime, peekSlot.endTime);
+            const durMins = getEffectiveDurationMinutes(peekSlot);
+            const peekIv = getSessionIntervalWindow(peekSlot);
             const isSlotDone = (dailyLogs[peekTarget.dateISO]?.completedSlotIds ?? []).includes(
               peekSlot.id,
             );
@@ -3721,11 +3902,21 @@ export const TimetableView = memo(function TimetableView({
                         {peekSlot.startTime} – {peekSlot.endTime} ·{' '}
                         {peekSlot.specificDateISO ? 'One-off session' : 'Weekly recurring'}
                       </p>
+                      {peekIv && (
+                        <p className="tabular-nums mt-0.5 text-[11px] font-semibold text-sky-700 dark:text-cyan-300">
+                          Break {formatTime12h(peekIv.startTime)} – {formatTime12h(peekIv.endTime)} ({formatDuration(peekIv.durationMins)} excluded)
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <span className="tabular-nums shrink-0 text-sm font-bold text-blue-700 dark:text-cyan-300">
-                    {formatDuration(durMins)}
-                  </span>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <span className="block text-sm font-bold text-blue-700 dark:text-cyan-300">
+                      {formatDuration(durMins)}
+                    </span>
+                    {peekIv && (
+                      <span className="block text-[10px] font-medium opacity-70">net work</span>
+                    )}
+                  </div>
                 </button>
 
                 {/* Context Details: Series Link, Syllabus Unit, Mode/Notes */}

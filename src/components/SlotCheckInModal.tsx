@@ -17,7 +17,7 @@ import {
   computeSlotPenalty,
   computeSlotReward,
 } from '../utils/progressionEngine';
-import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
+import { formatDuration, formatTime12h, getEffectiveDurationMinutes, getSessionIntervalWindow } from '../utils/timeUtils';
 import { CrystalSheet } from './FluidControls';
 
 export interface PendingCheckInItem {
@@ -64,7 +64,8 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
 
   const { slot, dateISO } = current;
   const subj = getSlotVisualMeta(slot);
-  const durMins = getDurationMinutes(slot.startTime, slot.endTime);
+  const slotIv = getSessionIntervalWindow(slot);
+  const durMins = getEffectiveDurationMinutes(slot);
   const doneMins = Math.max(5, Math.round((durMins * splitPercent) / 100));
   const remainingMins = Math.max(15, durMins - doneMins);
 
@@ -114,6 +115,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
         </p>
         <p className="mt-0.5 text-xs text-[#0B234A]/75 dark:text-sky-200/80">
           {slot.subtitle} · {formatDuration(durMins)}
+          {slotIv ? ` (${formatDuration(slotIv.durationMins)} break excluded)` : ''}
         </p>
       </div>
 

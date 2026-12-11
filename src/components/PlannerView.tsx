@@ -52,7 +52,7 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeSlotReward, computeTaskReward } from '../utils/progressionEngine';
 import { minutesToHHMM } from '../utils/schedulerEngine';
-import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
+import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes } from '../utils/timeUtils';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
@@ -173,7 +173,7 @@ function computeTaskStats(
       const slot = linkedSlots.find((s) => s.id === sid);
       if (slot && !slot.isUnscheduled) {
         completedSlotSet.add(sid);
-        const dur = getDurationMinutes(slot.startTime, slot.endTime);
+        const dur = getEffectiveDurationMinutes(slot);
         slotLoggedMap[sid] = (slotLoggedMap[sid] ?? 0) + dur;
       }
     }
@@ -201,7 +201,7 @@ function computeTaskStats(
     if (slot.isUnscheduled) {
       const dur = Math.max(
         15,
-        slot.plannedDurationMins ?? getDurationMinutes(slot.startTime, slot.endTime),
+        slot.plannedDurationMins ?? getEffectiveDurationMinutes(slot),
       );
       if (slot.isCompleted) {
         completedCount += 1;
@@ -229,7 +229,7 @@ function computeTaskStats(
       continue;
     }
 
-    const dur = getDurationMinutes(slot.startTime, slot.endTime);
+    const dur = getEffectiveDurationMinutes(slot);
     const dateISO = resolveSlotDateISO(slot);
     if (completedSlotSet.has(slot.id)) {
       completedCount += 1;
@@ -456,8 +456,8 @@ export const PlannerView = memo(function PlannerView({
       if (!s.unitId || s.linkedTaskId || s.linkedMissedId) continue;
       const entry = ensure(s.unitId);
       const dur = s.isUnscheduled
-        ? Math.max(15, s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime))
-        : getDurationMinutes(s.startTime, s.endTime);
+        ? Math.max(15, s.plannedDurationMins ?? getEffectiveDurationMinutes(s))
+        : getEffectiveDurationMinutes(s);
       if (s.isUnscheduled) {
         if (s.isCompleted) {
           entry.investedMins += dur;
@@ -637,7 +637,7 @@ export const PlannerView = memo(function PlannerView({
       const ord = s.seriesOrder ?? s.seriesDayIndex ?? i + 1;
       sessionDurationsByDay[ord] = Math.max(
         15,
-        s.plannedDurationMins ?? getDurationMinutes(s.startTime, s.endTime),
+        s.plannedDurationMins ?? getEffectiveDurationMinutes(s),
       );
       if (s.title.trim()) sessionNamesByDay[ord] = s.title.trim();
     });
@@ -650,7 +650,7 @@ export const PlannerView = memo(function PlannerView({
     const defaultDur =
       customDuration ??
       (resolvedSession
-        ? resolvedSession.plannedDurationMins ?? getDurationMinutes(resolvedSession.startTime, resolvedSession.endTime)
+        ? resolvedSession.plannedDurationMins ?? getEffectiveDurationMinutes(resolvedSession)
         : task.defaultSessionMins);
 
     onRequestSlotPicker(
@@ -1377,7 +1377,7 @@ export const PlannerView = memo(function PlannerView({
                   const kindLabel = formatSessionKindLabel(session);
                   const dur = Math.max(
                     15,
-                    session.plannedDurationMins ?? getDurationMinutes(session.startTime, session.endTime),
+                    session.plannedDurationMins ?? getEffectiveDurationMinutes(session),
                   );
                   const unit = findSyllabusUnit(session.unitId);
                   const checks = session.checklist ?? [];
@@ -2561,7 +2561,7 @@ export const PlannerView = memo(function PlannerView({
         const dur = Math.max(
           15,
           inspectSession.plannedDurationMins ??
-            getDurationMinutes(inspectSession.startTime, inspectSession.endTime),
+            getEffectiveDurationMinutes(inspectSession),
         );
         return (
           <RegularSlotDetailSheet
@@ -2627,7 +2627,7 @@ export const PlannerView = memo(function PlannerView({
               <input
                 type="range"
                 min={0}
-                max={getDurationMinutes(partialSlotTarget.startTime, partialSlotTarget.endTime)}
+                max={getEffectiveDurationMinutes(partialSlotTarget)}
                 step={5}
                 value={partialMinsDraft}
                 onChange={(e) => setPartialMinsDraft(Number(e.target.value))}

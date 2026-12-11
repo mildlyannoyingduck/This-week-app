@@ -3,6 +3,7 @@ import {
   CalendarPlus,
   Check,
   Clock,
+  Coffee,
   Inbox,
   Layers,
   Lock,
@@ -39,8 +40,16 @@ import {
 import { addDaysISO, formatShortDateISO, getTodayISO } from '../utils/dateUtils';
 import { haptics } from '../utils/haptics';
 import { CRYSTAL_VALUES, XP_VALUES } from '../utils/progressionEngine';
-import { formatDuration, formatTime12h, getDurationMinutes } from '../utils/timeUtils';
+import {
+  computeDefaultIntervalWindow,
+  formatDuration,
+  formatTime12h,
+  getDurationMinutes,
+  getEffectiveDurationMinutes,
+  getSessionIntervalWindow,
+} from '../utils/timeUtils';
 import { CrystalSheet, LiquidSwitch } from './FluidControls';
+import { GlassTimePicker } from './GlassTimePicker';
 
 interface RegularSlotDetailSheetProps {
   slot: TimetableSlot | null;
@@ -101,12 +110,17 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
   const [deadlineDraft, setDeadlineDraft] = useState('');
   const [notesDraft, setNotesDraft] = useState('');
   const [autoBlockDraft, setAutoBlockDraft] = useState(true);
+  const [hasIntervalDraft, setHasIntervalDraft] = useState(false);
+  const [intervalStartDraft, setIntervalStartDraft] = useState('12:00');
+  const [intervalEndDraft, setIntervalEndDraft] = useState('12:30');
+  const [clockTarget, setClockTarget] = useState<'intervalStart' | 'intervalEnd' | null>(null);
   const [newCheckText, setNewCheckText] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (!slot) return;
     const resolvedKind = resolveSlotSessionKind(slot);
+    const existingIv = getSessionIntervalWindow(slot);
     setTitleDraft(slot.title);
     setSubjectDraft(slot.subject);
     setCategoryDraft(slot.category);
@@ -123,6 +137,16 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
         (slot.subtitle && slot.subtitle !== 'Focused revision block' ? slot.subtitle : ''),
     );
     setAutoBlockDraft(slot.autoBlock);
+    setHasIntervalDraft(Boolean(existingIv));
+    if (existingIv) {
+      setIntervalStartDraft(existingIv.startTime);
+      setIntervalEndDraft(existingIv.endTime);
+    } else {
+      const defIv = computeDefaultIntervalWindow(slot.startTime, slot.endTime);
+      setIntervalStartDraft(defIv.intervalStartTime);
+      setIntervalEndDraft(defIv.intervalEndTime);
+    }
+    setClockTarget(null);
     setNewCheckText('');
     setConfirmDelete(false);
   }, [slot?.id]);
@@ -162,9 +186,25 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
   const isSchool = isSchoolSlot(slot);
   const isQueued = Boolean(slot.isUnscheduled);
   const visual = getSlotVisualMeta({ ...slot, subject: isSchool ? slot.subject : subjectDraft });
+  const spanMins = isQueued ? slot.plannedDurationMins ?? 60 : getDurationMinutes(slot.startTime, slot.endTime);
+  const draftIntervalWindow =
+    !isQueued && !isSchool && hasIntervalDraft
+      ? getSessionIntervalWindow({
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          intervalStartTime: intervalStartDraft,
+          intervalEndTime: intervalEndDraft,
+        })
+      : undefined;
+  const invalidIntervalRange = !isQueued && !isSchool && hasIntervalDraft && !draftIntervalWindow;
   const durationMins = isQueued
     ? slot.plannedDurationMins ?? 60
-    : getDurationMinutes(slot.startTime, slot.endTime);
+    : getEffectiveDurationMinutes({
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        intervalStartTime: hasIntervalDraft ? intervalStartDraft : undefined,
+        intervalEndTime: hasIntervalDraft ? intervalEndDraft : undefined,
+      });
   const checklist = slot.checklist ?? [];
   const doneCount = checklist.filter((c) => c.done).length;
   const pct = checklist.length > 0 ? Math.round((doneCount / checklist.length) * 100) : 0;
@@ -278,6 +318,10 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           importance: importanceDraft,
           deadlineISO: deadlineDraft || undefined,
           autoBlock: autoBlockDraft,
+          intervalStartTime:
+            !isQueued && hasIntervalDraft && draftIntervalWindow ? intervalStartDraft : undefined,
+          intervalEndTime:
+            !isQueued && hasIntervalDraft && draftIntervalWindow ? intervalEndDraft : undefined,
         };
 
     onUpdateSlot(updatedSlot);
@@ -290,6 +334,7 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
   };
 
   return (
+    <>
     <CrystalSheet
       open={true}
       onClose={onClose}
@@ -354,8 +399,9 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           )}
           <button
             type="button"
+            disabled={invalidIntervalRange}
             onClick={handleSaveMetadata}
-            className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] dark:bg-blue-500 whitespace-nowrap"
+            className="min-h-[46px] flex-1 rounded-full bg-blue-600 px-4 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500 whitespace-nowrap"
           >
             Save &amp; Close
           </button>
@@ -386,7 +432,8 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               <>
                 <span className="tabular-nums text-[#0B234A]/75 dark:text-sky-200/80">
                   {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)} (
-                  {formatDuration(durationMins)})
+                  {formatDuration(durationMins)}
+                  {draftIntervalWindow ? ` · ${formatDuration(draftIntervalWindow.durationMins)} break` : ''})
                 </span>
                 <span className="opacity-45">·</span>
                 <span className="font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
@@ -965,6 +1012,81 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
           />
         </div>
 
+        {!isQueued && !isSchool && spanMins >= 20 && (
+          <div className="ios-glass-control rounded-[22px] px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex items-center gap-2">
+                <Coffee className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-300" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-medium text-[#07142B] dark:text-white">
+                    Interval / Break inside Session
+                  </span>
+                  <span className="block text-[10.5px] text-[#0B234A]/65 dark:text-sky-200/70">
+                    Excluded from working hours &amp; unlocks phone
+                  </span>
+                </div>
+              </div>
+              <LiquidSwitch
+                checked={hasIntervalDraft}
+                onToggle={() => {
+                  const next = !hasIntervalDraft;
+                  if (next) {
+                    const currentOk = getSessionIntervalWindow({
+                      startTime: slot.startTime,
+                      endTime: slot.endTime,
+                      intervalStartTime: intervalStartDraft,
+                      intervalEndTime: intervalEndDraft,
+                    });
+                    if (!currentOk) {
+                      const defIv = computeDefaultIntervalWindow(slot.startTime, slot.endTime);
+                      setIntervalStartDraft(defIv.intervalStartTime);
+                      setIntervalEndDraft(defIv.intervalEndTime);
+                    }
+                  }
+                  setHasIntervalDraft(next);
+                }}
+                ariaLabel="Toggle Session Interval"
+              />
+            </div>
+
+            {hasIntervalDraft && (
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/25 pt-3 dark:border-sky-300/15">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Interval Start
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setClockTarget('intervalStart')}
+                    className="ios-glass-tile tabular-nums mt-1 flex min-h-[40px] w-full items-center justify-between rounded-full px-3.5 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-[0.98] dark:text-white"
+                  >
+                    <span>{formatTime12h(intervalStartDraft)}</span>
+                    <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-300" />
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                    Interval End
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setClockTarget('intervalEnd')}
+                    className="ios-glass-tile tabular-nums mt-1 flex min-h-[40px] w-full items-center justify-between rounded-full px-3.5 text-xs font-semibold text-[#07142B] transition-transform duration-100 active:scale-[0.98] dark:text-white"
+                  >
+                    <span>{formatTime12h(intervalEndDraft)}</span>
+                    <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-300" />
+                  </button>
+                </div>
+                {invalidIntervalRange && (
+                  <p className="col-span-2 text-[11px] font-medium text-orange-600 dark:text-orange-300">
+                    Interval must fit cleanly inside {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {isSchool ? (
           <div className="ios-glass-school flex items-center justify-between rounded-full border px-4 py-2.5 text-xs font-semibold">
             <span className="inline-flex items-center gap-2">
@@ -988,5 +1110,16 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
         )}
       </div>
     </CrystalSheet>
+    <GlassTimePicker
+      open={clockTarget !== null}
+      label={clockTarget === 'intervalStart' ? 'Interval Start Time' : 'Interval End Time'}
+      value={clockTarget === 'intervalStart' ? intervalStartDraft : intervalEndDraft}
+      onChange={(val) => {
+        if (clockTarget === 'intervalStart') setIntervalStartDraft(val);
+        else setIntervalEndDraft(val);
+      }}
+      onClose={() => setClockTarget(null)}
+    />
+    </>
   );
 });

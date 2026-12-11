@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Coffee,
   Compass,
   FileBarChart2,
   Flame,
@@ -118,10 +119,13 @@ import {
   StudyGradeLetter,
 } from '../utils/studyGrades';
 import {
+  computeDefaultIntervalWindow,
   formatDuration,
   formatTime12h,
   getDurationMinutes,
+  getEffectiveDurationMinutes,
   getExamCountdown,
+  getSessionIntervalWindow,
   toMinutes,
 } from '../utils/timeUtils';
 import { CrystalHourglassIcon, CrystalWandIcon } from './CrystalIcons';
@@ -285,7 +289,7 @@ function computeDayTelemetry(
   const completedPaperSubjects = new Set<SubjectId>();
 
   for (const s of daySlots) {
-    const dur = getDurationMinutes(s.startTime, s.endTime);
+    const dur = getEffectiveDurationMinutes(s);
     const school = isSchoolSlot(s);
     totalSlots += 1;
     plannedMins += dur;
@@ -473,10 +477,15 @@ export const DayView = memo(function DayView({
   const [qaIsSchool, setQaIsSchool] = useState(false);
   const [qaStart, setQaStart] = useState('18:00');
   const [qaEnd, setQaEnd] = useState('19:00');
+  const [qaHasInterval, setQaHasInterval] = useState(false);
+  const [qaIntervalStart, setQaIntervalStart] = useState('18:30');
+  const [qaIntervalEnd, setQaIntervalEnd] = useState('18:45');
   const [qaAutoBlock, setQaAutoBlock] = useState(true);
   const [qaChecklist, setQaChecklist] = useState<StudyChecklistItem[]>([]);
   const [qaCheckDraft, setQaCheckDraft] = useState('');
-  const [qaClockTarget, setQaClockTarget] = useState<'start' | 'end' | null>(null);
+  const [qaClockTarget, setQaClockTarget] = useState<
+    'start' | 'end' | 'intervalStart' | 'intervalEnd' | null
+  >(null);
 
   const effectiveStudio = useMemo(
     () => resolveEffectiveStudio(studio, progression.currentLeague, progression),
@@ -623,7 +632,7 @@ export const DayView = memo(function DayView({
       const loggedMap = log?.loggedMinutesBySlot ?? {};
 
       for (const s of list) {
-        const dur = getDurationMinutes(s.startTime, s.endTime);
+        const dur = getEffectiveDurationMinutes(s);
         const school = isSchoolSlot(s);
         totalSlots += 1;
         plannedMins += dur;
@@ -1285,7 +1294,7 @@ export const DayView = memo(function DayView({
 
   const openPartialDialog = (slot: TimetableSlot) => {
     haptics.tap();
-    const full = getDurationMinutes(slot.startTime, slot.endTime);
+    const full = getEffectiveDurationMinutes(slot);
     setPartialMinsInput(todayLoggedBySlot[slot.id] ?? Math.max(15, Math.round(full / 2)));
     setPartialModalSlot(slot);
   };
@@ -1303,6 +1312,7 @@ export const DayView = memo(function DayView({
     setQaTitle('');
     setQaChecklist([]);
     setQaCheckDraft('');
+    setQaHasInterval(false);
     setQaDeadline(tomorrowISO);
     setQaSlotDate(todayISO);
     setQuickAddOpen(true);
@@ -1402,6 +1412,15 @@ export const DayView = memo(function DayView({
   };
 
   const qaInvalidRange = getDurationMinutes(qaStart, qaEnd) <= 0;
+  const qaIntervalWindow = qaHasInterval
+    ? getSessionIntervalWindow({
+        startTime: qaStart,
+        endTime: qaEnd,
+        intervalStartTime: qaIntervalStart,
+        intervalEndTime: qaIntervalEnd,
+      })
+    : undefined;
+  const qaInvalidIntervalRange = qaHasInterval && !qaInvalidRange && !qaIntervalWindow;
 
   const handleSubmitQuickAdd = (sessionAction: 'schedule' | 'queue' | 'auto' = 'schedule') => {
     const isSchoolQuick = quickKind === 'session' && qaSlotCat === 'class' && qaIsSchool;
@@ -1518,15 +1537,24 @@ export const DayView = memo(function DayView({
         );
         return;
       } else {
-        if (qaInvalidRange) return;
+        if (qaInvalidRange || (!isSchoolQuick && qaInvalidIntervalRange)) return;
         const targetDate = qaSlotDate || todayISO;
         const dow = getDayOfWeek(parseISODateLocal(targetDate));
+        const ivStart = !isSchoolQuick && qaHasInterval && qaIntervalWindow ? qaIntervalStart : undefined;
+        const ivEnd = !isSchoolQuick && qaHasInterval && qaIntervalWindow ? qaIntervalEnd : undefined;
         onQuickAddSlot({
           ...baseSession,
           isUnscheduled: false,
           day: dow,
           specificDateISO: targetDate,
-          plannedDurationMins: getDurationMinutes(qaStart, qaEnd),
+          intervalStartTime: ivStart,
+          intervalEndTime: ivEnd,
+          plannedDurationMins: getEffectiveDurationMinutes({
+            startTime: qaStart,
+            endTime: qaEnd,
+            intervalStartTime: ivStart,
+            intervalEndTime: ivEnd,
+          }),
         });
       }
     }
@@ -2487,6 +2515,10 @@ export const DayView = memo(function DayView({
                             {slotUnit ? ` · ${slotUnit.code}` : ''}
                             {' · '}
                             {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
+                            {(() => {
+                              const iv = getSessionIntervalWindow(slot);
+                              return iv ? ` · ${formatDuration(iv.durationMins)} brk` : '';
+                            })()}
                             {slotChecks.length > 0
                               ? ` · ${slotChecksDone}/${slotChecks.length} checks`
                               : ''}
@@ -2714,7 +2746,7 @@ export const DayView = memo(function DayView({
                             const dur = Math.max(
                               15,
                               session.plannedDurationMins ??
-                                getDurationMinutes(session.startTime, session.endTime),
+                                getEffectiveDurationMinutes(session),
                             );
                             const slotChecks = session.checklist ?? [];
                             const slotChecksDone = slotChecks.filter((c) => c.done).length;
@@ -3249,6 +3281,12 @@ export const DayView = memo(function DayView({
                   <p className="truncate text-[11px] text-[#0B234A]/75 dark:text-sky-100/80">
                     {formatTime12h(todaySpotlight.slot.startTime)} –{' '}
                     {formatTime12h(todaySpotlight.slot.endTime)}
+                    {(() => {
+                      const iv = getSessionIntervalWindow(todaySpotlight.slot);
+                      return iv
+                        ? ` · Break ${formatTime12h(iv.startTime)}–${formatTime12h(iv.endTime)}`
+                        : '';
+                    })()}
                   </p>
                 </div>
 
@@ -3348,7 +3386,8 @@ export const DayView = memo(function DayView({
                         {formatTime12h(item.slot.startTime)}
                       </p>
                       <p className="text-[10px] text-[#0B234A]/65 dark:text-sky-200/70">
-                        {formatDuration(getDurationMinutes(item.slot.startTime, item.slot.endTime))}
+                        {formatDuration(getEffectiveDurationMinutes(item.slot))}
+                        {getSessionIntervalWindow(item.slot) ? ' · brk' : ''}
                       </p>
                     </div>
                   </div>
@@ -3923,6 +3962,70 @@ export const DayView = memo(function DayView({
                 </p>
               )}
 
+              {!qaInvalidRange && !(qaSlotCat === 'class' && qaIsSchool) && getDurationMinutes(qaStart, qaEnd) >= 20 && (
+                <div className="ios-glass-control rounded-[22px] px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <Coffee className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-cyan-300" />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-[#07142B] dark:text-white">
+                          Interval / Break
+                        </span>
+                        <span className="block text-[10px] text-[#0B234A]/65 dark:text-sky-200/70">
+                          Not counted in work hours · unlocks phone
+                        </span>
+                      </div>
+                    </div>
+                    <LiquidSwitch
+                      checked={qaHasInterval}
+                      onToggle={() => {
+                        const next = !qaHasInterval;
+                        if (next) {
+                          const ok = getSessionIntervalWindow({
+                            startTime: qaStart,
+                            endTime: qaEnd,
+                            intervalStartTime: qaIntervalStart,
+                            intervalEndTime: qaIntervalEnd,
+                          });
+                          if (!ok) {
+                            const defIv = computeDefaultIntervalWindow(qaStart, qaEnd);
+                            setQaIntervalStart(defIv.intervalStartTime);
+                            setQaIntervalEnd(defIv.intervalEndTime);
+                          }
+                        }
+                        setQaHasInterval(next);
+                      }}
+                      ariaLabel="Toggle Quick Add Interval"
+                    />
+                  </div>
+                  {qaHasInterval && (
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-white/25 pt-2.5 dark:border-sky-300/15">
+                      <button
+                        type="button"
+                        onClick={() => setQaClockTarget('intervalStart')}
+                        className="ios-glass-tile tabular-nums flex min-h-[38px] items-center justify-between rounded-full px-3 text-[11px] font-semibold text-[#07142B] dark:text-white"
+                      >
+                        <span>Break: {formatTime12h(qaIntervalStart)}</span>
+                        <Clock className="h-3 w-3 text-sky-600 dark:text-cyan-300" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQaClockTarget('intervalEnd')}
+                        className="ios-glass-tile tabular-nums flex min-h-[38px] items-center justify-between rounded-full px-3 text-[11px] font-semibold text-[#07142B] dark:text-white"
+                      >
+                        <span>To: {formatTime12h(qaIntervalEnd)}</span>
+                        <Clock className="h-3 w-3 text-sky-600 dark:text-cyan-300" />
+                      </button>
+                      {qaInvalidIntervalRange && (
+                        <p className="col-span-2 text-[10.5px] font-medium text-orange-600 dark:text-orange-300">
+                          Break must fit cleanly inside {formatTime12h(qaStart)} – {formatTime12h(qaEnd)}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {!(qaSlotCat === 'class' && qaIsSchool) && (
                 <div>
                   <div className="flex gap-1.5">
@@ -4223,7 +4326,8 @@ export const DayView = memo(function DayView({
                 type="button"
                 disabled={
                   (!qaTitle.trim() && !qaUnitId && !(qaSlotCat === 'class' && qaIsSchool)) ||
-                  qaInvalidRange
+                  qaInvalidRange ||
+                  (!(qaSlotCat === 'class' && qaIsSchool) && qaInvalidIntervalRange)
                 }
                 onClick={() => handleSubmitQuickAdd('schedule')}
                 className="min-h-[44px] flex-1 rounded-full bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 transition-transform duration-100 active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500 whitespace-nowrap"
@@ -4246,11 +4350,29 @@ export const DayView = memo(function DayView({
 
       <GlassTimePicker
         open={qaClockTarget !== null}
-        label={qaClockTarget === 'start' ? 'Slot Start Time' : 'Slot End Time'}
-        value={qaClockTarget === 'start' ? qaStart : qaEnd}
+        label={
+          qaClockTarget === 'start'
+            ? 'Slot Start Time'
+            : qaClockTarget === 'end'
+              ? 'Slot End Time'
+              : qaClockTarget === 'intervalStart'
+                ? 'Interval Start Time'
+                : 'Interval End Time'
+        }
+        value={
+          qaClockTarget === 'start'
+            ? qaStart
+            : qaClockTarget === 'end'
+              ? qaEnd
+              : qaClockTarget === 'intervalStart'
+                ? qaIntervalStart
+                : qaIntervalEnd
+        }
         onChange={(val) => {
           if (qaClockTarget === 'start') setQaStart(val);
-          else setQaEnd(val);
+          else if (qaClockTarget === 'end') setQaEnd(val);
+          else if (qaClockTarget === 'intervalStart') setQaIntervalStart(val);
+          else setQaIntervalEnd(val);
         }}
         onClose={() => setQaClockTarget(null)}
       />
@@ -4285,7 +4407,7 @@ export const DayView = memo(function DayView({
               <input
                 type="range"
                 min={0}
-                max={getDurationMinutes(partialModalSlot.startTime, partialModalSlot.endTime)}
+                max={getEffectiveDurationMinutes(partialModalSlot)}
                 step={5}
                 value={partialMinsInput}
                 onChange={(e) => setPartialMinsInput(Number(e.target.value))}
@@ -4336,7 +4458,7 @@ export const DayView = memo(function DayView({
         const dur = Math.max(
           15,
           inspectSlot.plannedDurationMins ??
-            getDurationMinutes(inspectSlot.startTime, inspectSlot.endTime),
+            getEffectiveDurationMinutes(inspectSlot),
         );
         return (
           <RegularSlotDetailSheet

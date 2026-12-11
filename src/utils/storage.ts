@@ -17,7 +17,7 @@ import {
   createDefaultProgressionState,
   DEFAULT_STUDIO_CONFIG,
 } from './progressionEngine';
-import { getDurationMinutes } from './timeUtils';
+import { getEffectiveDurationMinutes } from './timeUtils';
 
 const KEYS = {
   slots: 'thisweek_slots_v1',
@@ -174,7 +174,7 @@ export function migrateUnifiedSessionsAndSeries(
     const inferredKind = resolveSlotSessionKind(slot);
     const inferredDuration =
       slot.plannedDurationMins ??
-      Math.max(15, getDurationMinutes(slot.startTime, slot.endTime) || 60);
+      Math.max(15, getEffectiveDurationMinutes(slot) || 60);
     if (
       slot.sessionKind !== inferredKind ||
       slot.plannedDurationMins !== inferredDuration

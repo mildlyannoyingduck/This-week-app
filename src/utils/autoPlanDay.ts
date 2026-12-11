@@ -25,7 +25,7 @@ import {
   evaluateDailyStudyGrade,
   GradeTierSpec,
 } from './studyGrades';
-import { formatTime12h, getDurationMinutes, toMinutes } from './timeUtils';
+import { formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './timeUtils';
 
 export interface AutoPlanDraftBlock {
   id: string;
@@ -133,7 +133,7 @@ export function buildAutoPlanForDay(options: {
   };
 
   for (const s of activeDaySlots) {
-    const dur = getDurationMinutes(s.startTime, s.endTime);
+    const dur = getEffectiveDurationMinutes(s);
     if (s.linkedTaskId) scheduledTaskIdsToday.add(s.linkedTaskId);
     if (s.linkedMissedId) scheduledMissedIdsToday.add(s.linkedMissedId);
     scheduledTitlesToday.add(s.title.trim().toLowerCase());

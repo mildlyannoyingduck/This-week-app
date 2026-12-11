@@ -20,7 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CLASS_SESSION_KINDS,
@@ -52,9 +52,15 @@ import {
   computeTaskReward,
 } from '../utils/progressionEngine';
 import { minutesToHHMM } from '../utils/schedulerEngine';
-import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
+import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from '../utils/timeUtils';
 import { SubjectCrystalIcon } from './CrystalIcons';
-import { CrystalSheet, LiquidAccordion, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
+import {
+  CrystalSheet,
+  LiquidAccordion,
+  LiquidSegmentedControl,
+  LiquidSwitch,
+  useBodyScrollLock,
+} from './FluidControls';
 
 export type LinkedSlotStatus = 'completed' | 'partial' | 'overdue' | 'upcoming' | 'queued';
 
@@ -206,6 +212,10 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
   const [linkSearch, setLinkSearch] = useState('');
 
   const isOpen = Boolean(task && stats);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const linkPickerOpenRef = useRef(linkPickerOpen);
+  linkPickerOpenRef.current = linkPickerOpen;
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -216,22 +226,19 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
     setLinkSearch('');
   }, [task?.id]);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (!isOpen || typeof document === 'undefined') return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!isOpen || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (linkPickerOpen) setLinkPickerOpen(false);
-        else onClose();
+        if (linkPickerOpenRef.current) setLinkPickerOpen(false);
+        else onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prev;
-    };
-  }, [isOpen, linkPickerOpen, onClose]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
 
   const computed = useMemo(() => {
     if (!task || !stats) return null;
@@ -274,7 +281,7 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
         15,
         isQueued && slot.plannedDurationMins
           ? slot.plannedDurationMins
-          : getDurationMinutes(slot.startTime, slot.endTime),
+          : getEffectiveDurationMinutes(slot),
       );
       const sessionKind = resolveSlotSessionKind(slot);
       return {

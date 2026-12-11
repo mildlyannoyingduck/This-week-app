@@ -28,7 +28,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AbilityId,
@@ -78,7 +78,7 @@ import {
   GRIND_REWARDS,
 } from '../utils/studyGrades';
 import { formatDuration } from '../utils/timeUtils';
-import { CrystalSheet, LiquidAccordion } from './FluidControls';
+import { CrystalSheet, LiquidAccordion, useBodyScrollLock } from './FluidControls';
 import { LEAGUE_AURA_STYLE, LeagueCrest } from './LeagueCrest';
 import { VaultObjectArt } from './VaultObjectArt';
 
@@ -186,22 +186,24 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
   const [logFilter, setLogFilter] = useState<LogFilter>('all');
   const [actionToast, setActionToast] = useState<string | null>(null);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const logSheetOpenRef = useRef(logSheetOpen);
+  logSheetOpenRef.current = logSheetOpen;
+
+  useBodyScrollLock(open);
+
   useEffect(() => {
-    if (!open || typeof document === 'undefined') return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!open || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (logSheetOpen) setLogSheetOpen(false);
-        else onClose();
+        if (logSheetOpenRef.current) setLogSheetOpen(false);
+        else onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onClose, logSheetOpen]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   const todayISO = getTodayISO();
 

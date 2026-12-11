@@ -70,6 +70,8 @@ export interface TimetableSlot {
   day: DayOfWeek;
   startTime: string; // HH:MM (24h)
   endTime: string;   // HH:MM (24h)
+  intervalStartTime?: string; // HH:MM (24h) break start inside session (excluded from working hours)
+  intervalEndTime?: string;   // HH:MM (24h) break end inside session (excluded from working hours)
   category: SlotCategory;
   subject: SubjectId;
   classPresetId?: string;
