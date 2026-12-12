@@ -31,6 +31,7 @@ import {
   ACCENT_PRESETS,
   AURORA_THEMES,
   CREST_FRAMES,
+  DEFAULT_STUDIO_CONFIG,
   getLeagueSpec,
   isLeagueAtLeast,
   PARTICLE_MODES,
@@ -106,13 +107,17 @@ export const AppearanceSheet = memo(function AppearanceSheet({
   const activeAurora =
     AURORA_THEMES.find((a) => a.id === effectiveStudio.auroraTheme) ?? AURORA_THEMES[0];
   const previewOrb1 =
-    effectiveStudio.auroraTheme === 'custom' ? effectiveStudio.customOrb1Hex : activeAurora.orb1;
+    effectiveStudio.auroraTheme === 'custom'
+      ? (effectiveStudio.customOrb1Hex ?? activeAurora.orb1)
+      : activeAurora.orb1;
   const previewOrb2 =
-    effectiveStudio.auroraTheme === 'custom' ? effectiveStudio.customOrb2Hex : activeAurora.orb2;
+    effectiveStudio.auroraTheme === 'custom'
+      ? (effectiveStudio.customOrb2Hex ?? activeAurora.orb2)
+      : activeAurora.orb2;
   const previewBg =
     effectiveStudio.auroraTheme === 'custom'
       ? isDark
-        ? effectiveStudio.customBgHex
+        ? (effectiveStudio.customBgHex ?? activeAurora.darkBg)
         : activeAurora.lightBg
       : isDark
         ? activeAurora.darkBg
@@ -226,7 +231,7 @@ export const AppearanceSheet = memo(function AppearanceSheet({
     <CrystalSheet
       open={open}
       onClose={onClose}
-      zIndexClass="z-[65]"
+      zIndexClass="z-[70]"
       maxWidthClass="max-w-lg"
       scrimClassName="bg-transparent sm:bg-[#061A4A]/10"
     >
@@ -322,9 +327,9 @@ export const AppearanceSheet = memo(function AppearanceSheet({
                     {progression?.equippedArtifact && (
                       <VaultObjectArt artifactId={progression.equippedArtifact} size="xs" />
                     )}
-                    {effectiveStudio.customTitle.trim() && (
+                    {(effectiveStudio.customTitle ?? '').trim() && (
                       <span className="studio-accent-text truncate text-[10.5px] font-bold">
-                        · {effectiveStudio.customTitle.trim()}
+                        · {(effectiveStudio.customTitle ?? '').trim()}
                       </span>
                     )}
                   </div>
@@ -442,7 +447,7 @@ export const AppearanceSheet = memo(function AppearanceSheet({
               <input
                 type="text"
                 disabled={!isLeagueAtLeast(currentLeague, 'silver')}
-                value={studio.customTitle}
+                value={studio.customTitle ?? ''}
                 onChange={(e) => onChangeStudio({ ...studio, customTitle: e.target.value })}
                 placeholder={isLeagueAtLeast(currentLeague, 'silver') ? 'e.g. BioScholar, Rank #1' : 'Reach Silver Scholar to customize'}
                 className="ios-glass-tile mt-1.5 min-h-[36px] w-full rounded-full px-3.5 text-xs text-[#07142B] placeholder:text-[#0B234A]/45 focus:outline-none disabled:opacity-50 dark:text-white dark:placeholder:text-sky-200/45"
@@ -538,7 +543,7 @@ export const AppearanceSheet = memo(function AppearanceSheet({
                   <label key={item.key} className="flex flex-col items-center gap-1 text-[10px] font-semibold">
                     <input
                       type="color"
-                      value={studio[item.key]}
+                      value={studio[item.key] ?? DEFAULT_STUDIO_CONFIG[item.key]}
                       onChange={(e) =>
                         onChangeStudio({ ...studio, [item.key]: e.target.value })
                       }
@@ -751,7 +756,7 @@ export const AppearanceSheet = memo(function AppearanceSheet({
                 <span>Session &amp; Series Studio</span>
               </p>
               <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-cyan-300">
-                v5.9.9
+                v6.0.0
               </span>
             </div>
 

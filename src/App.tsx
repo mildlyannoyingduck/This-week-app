@@ -2,9 +2,7 @@ import { ArrowLeft, Bell, Check, Sparkles, TrendingDown, TrendingUp, Undo2, X } 
 import {
   Component,
   ErrorInfo,
-  lazy,
   ReactNode,
-  Suspense,
   TouchEvent,
   useCallback,
   useEffect,
@@ -13,60 +11,31 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { AppearanceSheet } from './components/AppearanceSheet';
+import { AutoPlanDaySheet } from './components/AutoPlanDaySheet';
 import { BottomNav } from './components/BottomNav';
 import { BounceBackSheet } from './components/BounceBackSheet';
+import { CountdownView } from './components/CountdownView';
 import { DayView } from './components/DayView';
 import { CrystalSheet, useBodyScrollLock } from './components/FluidControls';
+import { FocusRushSheet } from './components/FocusRushSheet';
 import { LeagueCrest } from './components/LeagueCrest';
 import { LiquidRefractionDefs } from './components/LiquidRefractionDefs';
+import { LiveFocusSessionModal } from './components/LiveFocusSessionModal';
+import { MissedView } from './components/MissedView';
+import { PapersView } from './components/PapersView';
 import { PermissionsSheet } from './components/PermissionsSheet';
+import { PlannerView } from './components/PlannerView';
+import { ReviseLoopSheet } from './components/ReviseLoopSheet';
 import { SlotCheckInModal } from './components/SlotCheckInModal';
+import { SmartSlotPickerSheet } from './components/SmartSlotPickerSheet';
+import { TimetableView } from './components/TimetableView';
 import type { BounceBackApplyPayload } from './components/BounceBackSheet';
 import type { PendingCheckInItem } from './components/SlotCheckInModal';
 import type { SmartSlotPickerPayload } from './components/SmartSlotPickerSheet';
 import { TopBar } from './components/TopBar';
-
-const AppearanceSheet = lazy(() =>
-  import('./components/AppearanceSheet').then((m) => ({ default: m.AppearanceSheet })),
-);
-const AutoPlanDaySheet = lazy(() =>
-  import('./components/AutoPlanDaySheet').then((m) => ({ default: m.AutoPlanDaySheet })),
-);
-const CountdownView = lazy(() =>
-  import('./components/CountdownView').then((m) => ({ default: m.CountdownView })),
-);
-const FocusRushSheet = lazy(() =>
-  import('./components/FocusRushSheet').then((m) => ({ default: m.FocusRushSheet })),
-);
-const LiveFocusSessionModal = lazy(() =>
-  import('./components/LiveFocusSessionModal').then((m) => ({ default: m.LiveFocusSessionModal })),
-);
-const MissedView = lazy(() =>
-  import('./components/MissedView').then((m) => ({ default: m.MissedView })),
-);
-const PapersView = lazy(() =>
-  import('./components/PapersView').then((m) => ({ default: m.PapersView })),
-);
-const PlannerView = lazy(() =>
-  import('./components/PlannerView').then((m) => ({ default: m.PlannerView })),
-);
-const ReviseLoopSheet = lazy(() =>
-  import('./components/ReviseLoopSheet').then((m) => ({ default: m.ReviseLoopSheet })),
-);
-const SmartSlotPickerSheet = lazy(() =>
-  import('./components/SmartSlotPickerSheet').then((m) => ({ default: m.SmartSlotPickerSheet })),
-);
-const TimetableView = lazy(() =>
-  import('./components/TimetableView').then((m) => ({ default: m.TimetableView })),
-);
-const WeeklyFocusSuggestSheet = lazy(() =>
-  import('./components/WeeklyFocusSuggestSheet').then((m) => ({
-    default: m.WeeklyFocusSuggestSheet,
-  })),
-);
-const XPArenaOverlay = lazy(() =>
-  import('./components/XPArenaOverlay').then((m) => ({ default: m.XPArenaOverlay })),
-);
+import { WeeklyFocusSuggestSheet } from './components/WeeklyFocusSuggestSheet';
+import { XPArenaOverlay } from './components/XPArenaOverlay';
 import {
   buildCleanDefaultClassSlots,
   findSyllabusUnit,
@@ -240,7 +209,13 @@ const PARTICLE_SEEDS = [
 ];
 
 class ViewErrorBoundary extends Component<
-  { children: ReactNode; resetKey?: string; silentFallback?: boolean },
+  {
+    children: ReactNode;
+    resetKey?: string;
+    silentFallback?: boolean;
+    modalMode?: boolean;
+    onRecover?: () => void;
+  },
   { hasError: boolean }
 > {
   state = { hasError: false };
@@ -262,6 +237,40 @@ class ViewErrorBoundary extends Component<
   render() {
     if (!this.state.hasError) return this.props.children;
     if (this.props.silentFallback) return null;
+    if (this.props.modalMode) {
+      const handleCloseRecovered = () => {
+        this.setState({ hasError: false });
+        this.props.onRecover?.();
+      };
+      return (
+        <CrystalSheet open onClose={handleCloseRecovered} zIndexClass="z-[85]" maxWidthClass="max-w-sm">
+          <div className="py-2 text-center">
+            <p className="text-sm font-bold text-[#07142B] dark:text-white">
+              Could not display this panel
+            </p>
+            <p className="mt-1 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
+              Tap retry to reload safely or close to return.
+            </p>
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleCloseRecovered}
+                className="ios-glass-control min-h-[38px] rounded-full px-4 text-xs font-semibold text-[#07142B] dark:text-white"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false })}
+                className="min-h-[38px] rounded-full bg-blue-600 px-4 text-xs font-semibold text-white"
+              >
+                Retry Panel
+              </button>
+            </div>
+          </div>
+        </CrystalSheet>
+      );
+    }
     return (
       <div className="mx-auto my-8 max-w-md px-4">
         <div className="ios-glass rounded-[28px] p-5 text-center">
@@ -3785,17 +3794,45 @@ export default function App() {
 
   const handleToggleTheme = useCallback(() => setIsDark((prev) => !prev), []);
   const handleToggleCalmBackdrop = useCallback(() => setCalmBackdrop((prev) => !prev), []);
-  const handleOpenBlocker = useCallback(() => setBlockerModalOpen(true), []);
+  const closeCompetingTopSheets = useCallback(() => {
+    setBlockerModalOpen(false);
+    setAppearanceOpen(false);
+    setAbilitiesOpen(false);
+    setPermissionsOpen(false);
+    setExamCountdownOpen(false);
+    setWeeklyFocusSuggestOpen(false);
+    setAutoPlanOpen(false);
+    setBounceBackOpen(false);
+  }, []);
+  const handleOpenBlocker = useCallback(() => {
+    closeCompetingTopSheets();
+    setBlockerModalOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseBlocker = useCallback(() => setBlockerModalOpen(false), []);
-  const handleOpenAppearance = useCallback(() => setAppearanceOpen(true), []);
+  const handleOpenAppearance = useCallback(() => {
+    closeCompetingTopSheets();
+    setAppearanceOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseAppearance = useCallback(() => setAppearanceOpen(false), []);
-  const handleOpenAbilities = useCallback(() => setAbilitiesOpen(true), []);
+  const handleOpenAbilities = useCallback(() => {
+    closeCompetingTopSheets();
+    setAbilitiesOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseAbilities = useCallback(() => setAbilitiesOpen(false), []);
-  const handleOpenExamCountdown = useCallback(() => setExamCountdownOpen(true), []);
+  const handleOpenExamCountdown = useCallback(() => {
+    closeCompetingTopSheets();
+    setExamCountdownOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseExamCountdown = useCallback(() => setExamCountdownOpen(false), []);
-  const handleOpenWeeklyFocusSuggest = useCallback(() => setWeeklyFocusSuggestOpen(true), []);
+  const handleOpenWeeklyFocusSuggest = useCallback(() => {
+    closeCompetingTopSheets();
+    setWeeklyFocusSuggestOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseWeeklyFocusSuggest = useCallback(() => setWeeklyFocusSuggestOpen(false), []);
-  const handleOpenAutoPlanDay = useCallback(() => setAutoPlanOpen(true), []);
+  const handleOpenAutoPlanDay = useCallback(() => {
+    closeCompetingTopSheets();
+    setAutoPlanOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleCloseAutoPlanDay = useCallback(() => setAutoPlanOpen(false), []);
   const handleApplyAutoPlanBlocks = useCallback(
     (blocksToAdd: AutoPlanDraftBlock[]) => {
@@ -3829,20 +3866,12 @@ export default function App() {
     },
     [showLeagueBanner],
   );
-  const handleOpenPermissions = useCallback(() => setPermissionsOpen(true), []);
+  const handleOpenPermissions = useCallback(() => {
+    closeCompetingTopSheets();
+    setPermissionsOpen(true);
+  }, [closeCompetingTopSheets]);
   const handleClosePermissions = useCallback(() => setPermissionsOpen(false), []);
   const handleOpenLiveBanner = useCallback(() => handleSelectTab('day'), [handleSelectTab]);
-
-  // Preload secondary tab bundles softly during idle so tab switches stay instant
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import('./components/TimetableView');
-      void import('./components/PlannerView');
-      void import('./components/MissedView');
-      void import('./components/PapersView');
-    }, 1100);
-    return () => window.clearTimeout(timer);
-  }, []);
 
   useBodyScrollLock(examCountdownOpen);
 
@@ -4512,13 +4541,6 @@ export default function App() {
             }
           >
           <ViewErrorBoundary resetKey={activeTab}>
-          <Suspense
-            fallback={
-              <div className="mx-auto max-w-6xl px-4 py-16 text-center text-xs font-semibold text-[#0B234A]/65 dark:text-sky-200/65">
-                Loading view…
-              </div>
-            }
-          >
           {activeTab === 'day' && (
             <DayView
               todayISO={liveTodayISO}
@@ -4692,7 +4714,6 @@ export default function App() {
               isDark={isDark}
             />
           )}
-          </Suspense>
           </ViewErrorBoundary>
 
           </div>
@@ -4704,218 +4725,287 @@ export default function App() {
           badges={navBadges}
         />
 
-        <ViewErrorBoundary silentFallback>
-        <Suspense fallback={null}>
         {examCountdownOpen &&
-          typeof document !== 'undefined' &&
-          createPortal(
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Exam Countdown"
-              className="animate-overlay-in sheet-scroll fixed inset-0 z-[70] overflow-y-auto overscroll-contain bg-[#EAF2FF]/[0.97] text-[#07142B] dark:bg-[#03091B]/[0.97] dark:text-white"
+          typeof document !== 'undefined' && (
+            <ViewErrorBoundary
+              modalMode
+              resetKey={`countdown-${String(examCountdownOpen)}`}
+              onRecover={handleCloseExamCountdown}
             >
-              <header className="ios-glass-topbar sticky top-0 z-20">
-                <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:px-6">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tick();
-                      handleCloseExamCountdown();
-                    }}
-                    className="ios-glass-control inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#07142B] transition-transform active:scale-95 dark:text-white"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>Back</span>
-                  </button>
-                  <span className="font-brand text-sm font-bold tracking-tight text-[#07142B] dark:text-white sm:text-base">
-                    Exam Countdown
-                  </span>
-                  <div className="w-16" aria-hidden="true" />
-                </div>
-              </header>
+              {createPortal(
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Exam Countdown"
+                  className="animate-overlay-in sheet-scroll fixed inset-0 z-[70] overflow-y-auto overscroll-contain bg-[#EAF2FF]/[0.97] text-[#07142B] dark:bg-[#03091B]/[0.97] dark:text-white"
+                >
+                  <header className="ios-glass-topbar sticky top-0 z-20">
+                    <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:px-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tick();
+                          handleCloseExamCountdown();
+                        }}
+                        className="ios-glass-control inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#07142B] transition-transform active:scale-95 dark:text-white"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        <span>Back</span>
+                      </button>
+                      <span className="font-brand text-sm font-bold tracking-tight text-[#07142B] dark:text-white sm:text-base">
+                        Exam Countdown
+                      </span>
+                      <div className="w-16" aria-hidden="true" />
+                    </div>
+                  </header>
 
-              <CountdownView
-                activeLock={activeLock}
-                onOpenBlockerPreview={() => {
-                  handleCloseExamCountdown();
-                  handleOpenBlocker();
-                }}
-                isActive={true}
-                calmBackdrop={calmBackdrop}
-                unitCoveredMap={unitCoveredMap}
-                papers={papers}
-                missedItems={missedItems}
-                dailyLogs={dailyLogs}
-                progression={progression}
-                onOpenAbilities={() => {
-                  handleCloseExamCountdown();
-                  handleOpenAbilities();
-                }}
-              />
-            </div>,
-            document.body,
+                  <CountdownView
+                    activeLock={activeLock}
+                    onOpenBlockerPreview={() => {
+                      handleCloseExamCountdown();
+                      handleOpenBlocker();
+                    }}
+                    isActive={true}
+                    calmBackdrop={calmBackdrop}
+                    unitCoveredMap={unitCoveredMap}
+                    papers={papers}
+                    missedItems={missedItems}
+                    dailyLogs={dailyLogs}
+                    progression={progression}
+                    onOpenAbilities={() => {
+                      handleCloseExamCountdown();
+                      handleOpenAbilities();
+                    }}
+                  />
+                </div>,
+                document.body,
+              )}
+            </ViewErrorBoundary>
           )}
 
         {blockerModalOpen && (
-          <FocusRushSheet
-            open
-            activeLock={activeLock}
-            progression={progression}
-            missingPermissionsCount={missingPermCount}
-            onStartManualLock={handleStartManualLock}
-            onActivateFocusRush={handleActivateFocusRush}
-            onOpenPermissions={handleOpenPermissions}
-            onClose={handleCloseBlocker}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`blocker-${String(blockerModalOpen)}`}
+            onRecover={handleCloseBlocker}
+          >
+            <FocusRushSheet
+              open
+              activeLock={activeLock}
+              progression={progression}
+              missingPermissionsCount={missingPermCount}
+              onStartManualLock={handleStartManualLock}
+              onActivateFocusRush={handleActivateFocusRush}
+              onOpenPermissions={handleOpenPermissions}
+              onClose={handleCloseBlocker}
+            />
+          </ViewErrorBoundary>
         )}
 
         {abilitiesOpen && (
-          <XPArenaOverlay
-            open
-            progression={progression}
-            studio={effStudio}
-            slots={slots}
-            tasks={tasks}
-            missedItems={missedItems}
-            papers={papers}
-            dailyLogs={dailyLogs}
-            unitCoveredMap={unitCoveredMap}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            activeMissedCount={pendingMissedCount}
-            onUnlockAbility={handleUnlockAbility}
-            onBuyCharge={handleBuyCharge}
-            onBuyVaultArtifact={handleBuyVaultArtifact}
-            onEquipVaultArtifact={handleEquipVaultArtifact}
-            onBuyRingSkin={handleBuyRingSkin}
-            onBuyCrestFrame={handleBuyCrestFrame}
-            onBuyTacticalGear={handleBuyTacticalGear}
-            onUseScholarHourglass={handleUseScholarHourglass}
-            onOpenFocusRush={() => {
-              setAbilitiesOpen(false);
-              setBlockerModalOpen(true);
-            }}
-            onRunSmartGapFiller={handleRunSmartGapFiller}
-            onOpenWeeklyFocusSuggest={handleOpenWeeklyFocusSuggest}
-            onClaimBounty={handleClaimBounty}
-            onRecalculateHistoryXp={handleRecalculateHistoryXp}
-            onClose={handleCloseAbilities}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`arena-${String(abilitiesOpen)}-${progression.currentLeague}`}
+            onRecover={handleCloseAbilities}
+          >
+            <XPArenaOverlay
+              open
+              progression={progression}
+              studio={effStudio}
+              slots={slots}
+              tasks={tasks}
+              missedItems={missedItems}
+              papers={papers}
+              dailyLogs={dailyLogs}
+              unitCoveredMap={unitCoveredMap}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              activeMissedCount={pendingMissedCount}
+              onUnlockAbility={handleUnlockAbility}
+              onBuyCharge={handleBuyCharge}
+              onBuyVaultArtifact={handleBuyVaultArtifact}
+              onEquipVaultArtifact={handleEquipVaultArtifact}
+              onBuyRingSkin={handleBuyRingSkin}
+              onBuyCrestFrame={handleBuyCrestFrame}
+              onBuyTacticalGear={handleBuyTacticalGear}
+              onUseScholarHourglass={handleUseScholarHourglass}
+              onOpenFocusRush={() => {
+                setAbilitiesOpen(false);
+                setBlockerModalOpen(true);
+              }}
+              onRunSmartGapFiller={handleRunSmartGapFiller}
+              onOpenWeeklyFocusSuggest={handleOpenWeeklyFocusSuggest}
+              onClaimBounty={handleClaimBounty}
+              onRecalculateHistoryXp={handleRecalculateHistoryXp}
+              onClose={handleCloseAbilities}
+            />
+          </ViewErrorBoundary>
         )}
 
         {weeklyFocusSuggestOpen && (
-          <WeeklyFocusSuggestSheet
-            open
-            slots={slots}
-            tasks={tasks}
-            missedItems={missedItems}
-            papers={papers}
-            unitCoveredMap={unitCoveredMap}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            onSaveTaskOnly={handleSaveWeeklyFocusTaskOnly}
-            onAcceptAndSchedule={handleAcceptAndScheduleWeeklyFocus}
-            onClose={handleCloseWeeklyFocusSuggest}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`weekly-suggest-${String(weeklyFocusSuggestOpen)}`}
+            onRecover={handleCloseWeeklyFocusSuggest}
+          >
+            <WeeklyFocusSuggestSheet
+              open
+              slots={slots}
+              tasks={tasks}
+              missedItems={missedItems}
+              papers={papers}
+              unitCoveredMap={unitCoveredMap}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              onSaveTaskOnly={handleSaveWeeklyFocusTaskOnly}
+              onAcceptAndSchedule={handleAcceptAndScheduleWeeklyFocus}
+              onClose={handleCloseWeeklyFocusSuggest}
+            />
+          </ViewErrorBoundary>
         )}
 
         {autoPlanOpen && (
-          <AutoPlanDaySheet
-            open
-            dateISO={liveTodayISO}
-            slots={slots}
-            tasks={tasks}
-            missedItems={missedItems}
-            papers={papers}
-            dailyLogs={dailyLogs}
-            unitCoveredMap={unitCoveredMap}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            onApplyBlocks={handleApplyAutoPlanBlocks}
-            onClose={handleCloseAutoPlanDay}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`auto-plan-${String(autoPlanOpen)}`}
+            onRecover={handleCloseAutoPlanDay}
+          >
+            <AutoPlanDaySheet
+              open
+              dateISO={liveTodayISO}
+              slots={slots}
+              tasks={tasks}
+              missedItems={missedItems}
+              papers={papers}
+              dailyLogs={dailyLogs}
+              unitCoveredMap={unitCoveredMap}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              onApplyBlocks={handleApplyAutoPlanBlocks}
+              onClose={handleCloseAutoPlanDay}
+            />
+          </ViewErrorBoundary>
         )}
 
         {appearanceOpen && (
-          <AppearanceSheet
-            open
-            transparency={glassTransparency}
-            onChangeTransparency={handleChangeTransparency}
-            calmBackdrop={calmBackdrop}
-            onToggleCalmBackdrop={handleToggleCalmBackdrop}
-            isDark={isDark}
-            onToggleTheme={handleToggleTheme}
-            currentLeague={progression.currentLeague}
-            progression={progression}
-            studio={studio}
-            onChangeStudio={setStudio}
-            missingPermCount={missingPermCount}
-            onOpenPermissions={handleOpenPermissions}
-            onExportBackupJson={handleExportBackupJson}
-            onImportBackupJson={handleImportBackupJson}
-            onClose={handleCloseAppearance}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`appearance-${String(appearanceOpen)}`}
+            onRecover={handleCloseAppearance}
+          >
+            <AppearanceSheet
+              open
+              transparency={glassTransparency}
+              onChangeTransparency={handleChangeTransparency}
+              calmBackdrop={calmBackdrop}
+              onToggleCalmBackdrop={handleToggleCalmBackdrop}
+              isDark={isDark}
+              onToggleTheme={handleToggleTheme}
+              currentLeague={progression.currentLeague}
+              progression={progression}
+              studio={studio}
+              onChangeStudio={setStudio}
+              missingPermCount={missingPermCount}
+              onOpenPermissions={handleOpenPermissions}
+              onExportBackupJson={handleExportBackupJson}
+              onImportBackupJson={handleImportBackupJson}
+              onClose={handleCloseAppearance}
+            />
+          </ViewErrorBoundary>
         )}
 
         {permissionsOpen && (
-          <PermissionsSheet
-            open
-            initialStatus={nativePerms}
-            onStatusUpdated={setNativePerms}
-            onClose={handleClosePermissions}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`perms-${String(permissionsOpen)}`}
+            onRecover={handleClosePermissions}
+          >
+            <PermissionsSheet
+              open
+              initialStatus={nativePerms}
+              onStatusUpdated={setNativePerms}
+              onClose={handleClosePermissions}
+            />
+          </ViewErrorBoundary>
         )}
 
         {reviseLoopClassSlot !== null && (
-          <ReviseLoopSheet
-            open
-            classSlot={reviseLoopClassSlot}
-            allSlots={slots}
-            fridayWeekMode={fridayWeekMode}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            onApproveLoop={handleApproveReviseLoop}
-            onClose={() => setReviseLoopClassSlot(null)}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`revise-${reviseLoopClassSlot.id}`}
+            onRecover={() => setReviseLoopClassSlot(null)}
+          >
+            <ReviseLoopSheet
+              open
+              classSlot={reviseLoopClassSlot}
+              allSlots={slots}
+              fridayWeekMode={fridayWeekMode}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              onApproveLoop={handleApproveReviseLoop}
+              onClose={() => setReviseLoopClassSlot(null)}
+            />
+          </ViewErrorBoundary>
         )}
 
-        {pendingCheckInQueue.length > 0 && !slotPickerState && !liveFocusSession && (
-          <SlotCheckInModal
-            queue={pendingCheckInQueue}
-            missedItems={missedItems}
-            pardonScrollCharges={progression.pardonScrollCharges ?? 0}
-            redemptionStats={redemptionStats}
-            onComplete={handleCheckInComplete}
-            onSplitAndFinish={handleCheckInSplit}
-            onMissedChooseRescue={handleCheckInMissedRescue}
-            onMissedDrop={handleCheckInMissedDrop}
-            onDoubleBustLock={handleCheckInDoubleBustLock}
-            onUsePardonScroll={handleCheckInUsePardonScroll}
-            onDismissForNow={handleDismissCheckInsForNow}
-          />
-        )}
+        {pendingCheckInQueue.length > 0 &&
+          !slotPickerState &&
+          !liveFocusSession &&
+          !blockerModalOpen &&
+          !appearanceOpen &&
+          !abilitiesOpen &&
+          !permissionsOpen &&
+          !examCountdownOpen &&
+          !weeklyFocusSuggestOpen &&
+          !autoPlanOpen &&
+          !bounceBackOpen && (
+            <ViewErrorBoundary
+              modalMode
+              resetKey={`checkin-${pendingCheckInQueue[0]?.key ?? 'q'}`}
+              onRecover={handleDismissCheckInsForNow}
+            >
+              <SlotCheckInModal
+                queue={pendingCheckInQueue}
+                missedItems={missedItems}
+                pardonScrollCharges={progression.pardonScrollCharges ?? 0}
+                redemptionStats={redemptionStats}
+                onComplete={handleCheckInComplete}
+                onSplitAndFinish={handleCheckInSplit}
+                onMissedChooseRescue={handleCheckInMissedRescue}
+                onMissedDrop={handleCheckInMissedDrop}
+                onDoubleBustLock={handleCheckInDoubleBustLock}
+                onUsePardonScroll={handleCheckInUsePardonScroll}
+                onDismissForNow={handleDismissCheckInsForNow}
+              />
+            </ViewErrorBoundary>
+          )}
 
         {liveFocusSession && (
-          <LiveFocusSessionModal
-            open
-            session={liveFocusSession}
-            seriesTask={liveFocusSeriesTask}
-            nextQueuedSession={liveFocusMeta.nextQueued}
-            seriesStreak={liveFocusMeta.streak}
-            progression={progression}
-            onToggleChecklistItem={handleLiveFocusToggleChecklistItem}
-            onStartManualLock={handleStartManualLock}
-            onReleaseLock={clearExpiredManualLock}
-            onCompleteSession={handleLiveFocusCompleteSession}
-            onSwitchSession={(nextSlot) => {
-              setLiveFocusSlotId(nextSlot.id);
-              if (nextSlot.autoBlock) {
-                handleStartManualLock(Math.max(15, getEffectiveDurationMinutes(nextSlot) || 60));
-              }
-            }}
-            onClose={() => setLiveFocusSlotId(null)}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`live-focus-${liveFocusSession.id}`}
+            onRecover={() => setLiveFocusSlotId(null)}
+          >
+            <LiveFocusSessionModal
+              open
+              session={liveFocusSession}
+              seriesTask={liveFocusSeriesTask}
+              nextQueuedSession={liveFocusMeta.nextQueued}
+              seriesStreak={liveFocusMeta.streak}
+              progression={progression}
+              onToggleChecklistItem={handleLiveFocusToggleChecklistItem}
+              onStartManualLock={handleStartManualLock}
+              onReleaseLock={clearExpiredManualLock}
+              onCompleteSession={handleLiveFocusCompleteSession}
+              onSwitchSession={(nextSlot) => {
+                setLiveFocusSlotId(nextSlot.id);
+                if (nextSlot.autoBlock) {
+                  handleStartManualLock(Math.max(15, getEffectiveDurationMinutes(nextSlot) || 60));
+                }
+              }}
+              onClose={() => setLiveFocusSlotId(null)}
+            />
+          </ViewErrorBoundary>
         )}
 
         {rebalanceProposals && (
@@ -4991,33 +5081,43 @@ export default function App() {
         )}
 
         {slotPickerState && (
-          <SmartSlotPickerSheet
-            open
-            target={slotPickerState.payload}
-            slots={slots}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            onConfirmSlot={slotPickerState.onConfirm}
-            onConfirmBatchSlots={slotPickerState.onConfirmBatch}
-            onClose={() => setSlotPickerState(null)}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey="slot-picker"
+            onRecover={() => setSlotPickerState(null)}
+          >
+            <SmartSlotPickerSheet
+              open
+              target={slotPickerState.payload}
+              slots={slots}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              onConfirmSlot={slotPickerState.onConfirm}
+              onConfirmBatchSlots={slotPickerState.onConfirmBatch}
+              onClose={() => setSlotPickerState(null)}
+            />
+          </ViewErrorBoundary>
         )}
 
         {bounceBackOpen && (
-          <BounceBackSheet
-            open={bounceBackOpen}
-            todayISO={liveTodayISO}
-            slots={slots}
-            dailyLogs={dailyLogs}
-            fridayAnchor={fridayAnchor}
-            fridayOverrides={fridayOverrides}
-            progression={progression}
-            onApply={handleApplyBounceBack}
-            onClose={() => setBounceBackOpen(false)}
-          />
+          <ViewErrorBoundary
+            modalMode
+            resetKey={`bounce-back-${String(bounceBackOpen)}`}
+            onRecover={() => setBounceBackOpen(false)}
+          >
+            <BounceBackSheet
+              open={bounceBackOpen}
+              todayISO={liveTodayISO}
+              slots={slots}
+              dailyLogs={dailyLogs}
+              fridayAnchor={fridayAnchor}
+              fridayOverrides={fridayOverrides}
+              progression={progression}
+              onApply={handleApplyBounceBack}
+              onClose={() => setBounceBackOpen(false)}
+            />
+          </ViewErrorBoundary>
         )}
-        </Suspense>
-        </ViewErrorBoundary>
 
         {undoToastLabel && undoStack.length > 0 && (
           <div className="fixed bottom-20 left-1/2 z-[65] -translate-x-1/2 px-3">

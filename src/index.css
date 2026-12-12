@@ -336,7 +336,7 @@
 }
 
 /* Prismatic Tri-Science Chromatic Edge Rim helper (lightweight GPU-friendly rim) */
-.ios-glass-prism-rim {
+.ios-glass-prism-rim:where(:not(.sticky):not(.fixed):not(.absolute)) {
   position: relative;
 }
 .ios-glass-prism-rim::before {

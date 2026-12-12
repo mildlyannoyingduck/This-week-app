@@ -60,8 +60,9 @@ export const FocusRushSheet = memo(function FocusRushSheet({
   const soundscapesUnlocked = isAbilityActive(progression, 'focus_soundscapes');
 
   const rushMinsLeft = rushLive
-    ? Math.max(1, Math.ceil((progression.focusRushUntilMs - nowMs) / 60000))
+    ? Math.max(1, Math.ceil(((progression.focusRushUntilMs ?? 0) - nowMs) / 60000))
     : 0;
+  const rushCharges = progression.focusRushCharges ?? 0;
 
   return (
     <CrystalSheet open={open} onClose={onClose} zIndexClass="z-[72]" maxWidthClass="max-w-md">
@@ -84,6 +85,28 @@ export const FocusRushSheet = memo(function FocusRushSheet({
           <X className="h-4 w-4" />
         </button>
       </div>
+
+      {missingPermissionsCount > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            haptics.tap();
+            onClose();
+            onOpenPermissions();
+          }}
+          className="mt-3 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[20px] border border-amber-400/70 bg-amber-500/18 px-3.5 py-2 text-left text-xs font-semibold text-amber-900 transition-transform active:scale-[0.98] dark:text-amber-100"
+        >
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+            <span>
+              {missingPermissionsCount} Lock / Alarm {missingPermissionsCount === 1 ? 'Permission' : 'Permissions'} Needed
+            </span>
+          </span>
+          <span className="shrink-0 rounded-full bg-amber-500 px-2.5 py-0.5 text-[10.5px] font-bold text-white">
+            Grant →
+          </span>
+        </button>
+      )}
 
       {/* Live Status Banner */}
       <div className="ios-glass-hero mt-3.5 rounded-[24px] p-4">
@@ -137,7 +160,7 @@ export const FocusRushSheet = memo(function FocusRushSheet({
             {rushLive
               ? `ACTIVE · ${rushMinsLeft}m left`
               : rushUnlocked
-                ? `${progression.focusRushCharges} charges`
+                ? `${rushCharges} charges`
                 : 'Unlocks at Silver'}
           </span>
         </div>
@@ -152,7 +175,7 @@ export const FocusRushSheet = memo(function FocusRushSheet({
               <button
                 key={mins}
                 type="button"
-                disabled={progression.focusRushCharges <= 0 && !rushLive}
+                disabled={rushCharges <= 0 && !rushLive}
                 onClick={() => {
                   haptics.success();
                   onActivateFocusRush(mins);

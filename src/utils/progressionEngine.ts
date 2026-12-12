@@ -559,11 +559,11 @@ export function isAbilityActive(
   if (!isLeagueAtLeast(progression.currentLeague, spec.requiredLeague)) {
     return false;
   }
-  return Boolean(progression.unlockedAbilities[abilityId]);
+  return Boolean(progression.unlockedAbilities?.[abilityId]);
 }
 
 export function isFocusRushActive(progression: ProgressionState, nowMs = Date.now()): boolean {
-  return progression.focusRushUntilMs > nowMs && isLeagueAtLeast(progression.currentLeague, 'silver');
+  return (progression.focusRushUntilMs ?? 0) > nowMs && isLeagueAtLeast(progression.currentLeague, 'silver');
 }
 
 export function hasArtifactTrioBonus(progression: ProgressionState): boolean {
@@ -1255,45 +1255,51 @@ export function evaluateArenaBounties(params: {
   const todayISO = getTodayISO(now);
   const mondayISO = getMondayISOForDate(todayISO);
   const weekDays = getWeekDaysForOffset(0, now);
-  const claimedMap = params.progression.claimedBounties ?? {};
+  const claimedMap = params.progression?.claimedBounties ?? {};
+  const safeSlots = Array.isArray(params.slots) ? params.slots : [];
+  const safeTasks = Array.isArray(params.tasks) ? params.tasks : [];
+  const safeMissed = Array.isArray(params.missedItems) ? params.missedItems : [];
+  const safePapers = Array.isArray(params.papers) ? params.papers : [];
+  const safeDailyLogs = params.dailyLogs ?? {};
+  const safeUnitCovered = params.unitCoveredMap ?? {};
 
-  const todayDoneSlots = params.dailyLogs[todayISO]?.completedSlotIds.length ?? 0;
-  const completedQueuedCount = params.slots.filter((s) => s.isUnscheduled && s.isCompleted).length;
-  const rewardedKeys = Object.keys(params.progression.rewardedEntities ?? {});
-  const tasksDoneCount = params.tasks.filter((t) => t.status === 'completed').length;
+  const todayDoneSlots = safeDailyLogs[todayISO]?.completedSlotIds?.length ?? 0;
+  const completedQueuedCount = safeSlots.filter((s) => s.isUnscheduled && s.isCompleted).length;
+  const rewardedKeys = Object.keys(params.progression?.rewardedEntities ?? {});
+  const tasksDoneCount = safeTasks.filter((t) => t.status === 'completed').length;
   const checklistDoneCount =
-    params.tasks.reduce(
-      (acc, t) => acc + t.checklist.filter((c) => c.done).length,
+    safeTasks.reduce(
+      (acc, t) => acc + (t.checklist ?? []).filter((c) => c.done).length,
       0,
     ) +
-    params.slots.reduce(
+    safeSlots.reduce(
       (acc, s) => acc + (s.checklist ?? []).filter((c) => c.done).length,
       0,
     );
-  const coveredUnitsCount = Object.values(params.unitCoveredMap).filter(Boolean).length;
-  const coveredMissedCount = params.missedItems.filter((m) => m.status === 'covered').length;
-  const reviewedPapersCount = params.papers.filter((p) => p.reviewStatus === 'reviewed').length;
+  const coveredUnitsCount = Object.values(safeUnitCovered).filter(Boolean).length;
+  const coveredMissedCount = safeMissed.filter((m) => m.status === 'covered').length;
+  const reviewedPapersCount = safePapers.filter((p) => p.reviewStatus === 'reviewed').length;
 
   const warmupProgress = Math.min(
     2,
     todayDoneSlots + ((tasksDoneCount > 0 || completedQueuedCount > 0) && todayDoneSlots === 0 ? 1 : 0),
   );
 
-  const rescueCount = Object.values(params.progression.checkIns).filter(
-    (c) => c.dateISO === todayISO && c.outcome === 'completed' && c.slotId.startsWith('slot-rescue-'),
+  const rescueCount = Object.values(params.progression?.checkIns ?? {}).filter(
+    (c) => c.dateISO === todayISO && c.outcome === 'completed' && c.slotId?.startsWith('slot-rescue-'),
   ).length;
   const terminatorProgress = Math.min(1, coveredMissedCount + reviewedPapersCount + rescueCount);
 
   const subjectsDoneThisWeek = new Set<SubjectId>();
   for (const wd of weekDays) {
-    const doneIds = params.dailyLogs[wd.dateISO]?.completedSlotIds ?? [];
+    const doneIds = safeDailyLogs[wd.dateISO]?.completedSlotIds ?? [];
     for (const sid of doneIds) {
-      const sl = params.slots.find((s) => s.id === sid);
+      const sl = safeSlots.find((s) => s.id === sid);
       if (sl && sl.subject !== 'other') subjectsDoneThisWeek.add(sl.subject);
     }
   }
   if (subjectsDoneThisWeek.size < 3) {
-    for (const t of params.tasks) {
+    for (const t of safeTasks) {
       if (t.status === 'completed' && t.subject !== 'other') subjectsDoneThisWeek.add(t.subject);
     }
   }
@@ -1494,38 +1500,47 @@ export function resolveEffectiveStudio(
   currentLeague: LeagueId,
   progression?: ProgressionState,
 ): AppearanceStudioConfig {
-  const acc = ACCENT_PRESETS.find((a) => a.id === studio.accentPreset);
-  const pal = SUBJECT_PALETTES.find((p) => p.id === studio.subjectPalette);
-  const aur = AURORA_THEMES.find((a) => a.id === studio.auroraTheme);
-  const part = PARTICLE_MODES.find((p) => p.id === studio.liveParticles);
+  const safeStudio: AppearanceStudioConfig = {
+    ...DEFAULT_STUDIO_CONFIG,
+    ...(studio ?? {}),
+    customTitle: typeof studio?.customTitle === 'string' ? studio.customTitle : '',
+    kindIcons: {
+      ...(DEFAULT_STUDIO_CONFIG.kindIcons ?? {}),
+      ...(studio?.kindIcons && typeof studio.kindIcons === 'object' ? studio.kindIcons : {}),
+    },
+  };
+  const acc = ACCENT_PRESETS.find((a) => a.id === safeStudio.accentPreset);
+  const pal = SUBJECT_PALETTES.find((p) => p.id === safeStudio.subjectPalette);
+  const aur = AURORA_THEMES.find((a) => a.id === safeStudio.auroraTheme);
+  const part = PARTICLE_MODES.find((p) => p.id === safeStudio.liveParticles);
 
   const ownedRings = progression?.ownedRingSkins ?? { classic: true };
   const ownedFrames = progression?.ownedCrestFrames ?? { none: true };
-  const desiredRing = studio.ringSkin ?? 'classic';
-  const desiredFrame = studio.crestFrame ?? 'none';
+  const desiredRing = safeStudio.ringSkin ?? 'classic';
+  const desiredFrame = safeStudio.crestFrame ?? 'none';
 
   return {
-    ...studio,
+    ...safeStudio,
     accentPreset:
       acc && isLeagueAtLeast(currentLeague, acc.requiredLeague)
-        ? studio.accentPreset
+        ? safeStudio.accentPreset
         : 'arctic',
-    customTitle: isLeagueAtLeast(currentLeague, 'silver') ? studio.customTitle : '',
+    customTitle: isLeagueAtLeast(currentLeague, 'silver') ? safeStudio.customTitle : '',
     subjectPalette:
       pal && isLeagueAtLeast(currentLeague, pal.requiredLeague)
-        ? studio.subjectPalette
+        ? safeStudio.subjectPalette
         : 'classic',
     auroraTheme:
       aur && isLeagueAtLeast(currentLeague, aur.requiredLeague)
-        ? studio.auroraTheme
+        ? safeStudio.auroraTheme
         : 'sapphire',
-    prismBorders: isLeagueAtLeast(currentLeague, 'diamond') ? studio.prismBorders : false,
+    prismBorders: isLeagueAtLeast(currentLeague, 'diamond') ? Boolean(safeStudio.prismBorders) : false,
     liveParticles:
       part && isLeagueAtLeast(currentLeague, part.requiredLeague)
-        ? studio.liveParticles
+        ? safeStudio.liveParticles
         : 'off',
     completionFx: isLeagueAtLeast(currentLeague, 'diamond')
-      ? studio.completionFx
+      ? safeStudio.completionFx
       : 'ripple',
     ringSkin: desiredRing === 'classic' || ownedRings[desiredRing] ? desiredRing : 'classic',
     crestFrame: desiredFrame === 'none' || ownedFrames[desiredFrame] ? desiredFrame : 'none',

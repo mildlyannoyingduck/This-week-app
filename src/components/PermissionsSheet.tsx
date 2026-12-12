@@ -146,7 +146,7 @@ export function PermissionsSheet({
   };
 
   return (
-    <CrystalSheet open={open} onClose={onClose} zIndexClass="z-[70]" maxWidthClass="max-w-md">
+    <CrystalSheet open={open} onClose={onClose} zIndexClass="z-[78]" maxWidthClass="max-w-md">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-blue-700 dark:text-cyan-300">

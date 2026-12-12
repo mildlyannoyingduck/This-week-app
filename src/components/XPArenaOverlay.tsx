@@ -254,7 +254,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
   }, [todayISO, slots, dailyLogs, papers, fridayAnchor, fridayOverrides]);
 
   const filteredHistory = useMemo(() => {
-    return progression.history.filter((h) => {
+    return (progression.history ?? []).filter((h) => {
       if (logFilter === 'gain') return h.deltaXp > 0 && h.tone !== 'bounty';
       if (logFilter === 'penalty') return h.deltaXp < 0 || h.tone === 'penalty';
       if (logFilter === 'other') return h.tone === 'shop' || h.tone === 'bounty' || h.tone === 'reversal';
@@ -266,7 +266,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
 
   const nowMs = Date.now();
   const divInfo = getDivisionInfo(progression.xp, progression.currentLeague);
-  const aura = LEAGUE_AURA_STYLE[progression.currentLeague];
+  const aura = LEAGUE_AURA_STYLE[progression.currentLeague] ?? LEAGUE_AURA_STYLE.bronze;
   const activeFrame = studio?.crestFrame ?? 'none';
   const trioActive = hasArtifactTrioBonus(progression);
   const zenithSurplus = Math.max(0, progression.xp - ZENITH_FLOOR_XP);
@@ -274,12 +274,12 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
   const dowToday = parseISODateLocal(todayISO).getDay();
   const daysToMonday = dowToday === 1 ? 7 : (8 - dowToday) % 7 || 7;
   const shieldHoursLeft =
-    progression.promoShieldUntilMs > nowMs
-      ? Math.max(1, Math.ceil((progression.promoShieldUntilMs - nowMs) / 3600000))
+    (progression.promoShieldUntilMs ?? 0) > nowMs
+      ? Math.max(1, Math.ceil(((progression.promoShieldUntilMs ?? 0) - nowMs) / 3600000))
       : 0;
   const rushActive = isFocusRushActive(progression, nowMs);
   const rushMinsLeft = rushActive
-    ? Math.max(1, Math.ceil((progression.focusRushUntilMs - nowMs) / 60000))
+    ? Math.max(1, Math.ceil(((progression.focusRushUntilMs ?? 0) - nowMs) / 60000))
     : 0;
   const claimableCount = bounties.filter((b) => b.readyToClaim).length;
   const activeTabIdx = Math.max(0, ARENA_TABS.findIndex((t) => t.id === arenaTab));
@@ -306,7 +306,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
     const Icon = ABILITY_ICONS[ab.id];
     const reqLeague = getLeagueSpec(ab.requiredLeague);
     const leagueMet = isLeagueAtLeast(progression.currentLeague, ab.requiredLeague);
-    const unlocked = Boolean(progression.unlockedAbilities[ab.id]);
+    const unlocked = Boolean(progression.unlockedAbilities?.[ab.id]);
     const activeNow = isAbilityActive(progression, ab.id);
     const canAffordUnlock = progression.crystals >= ab.unlockCostCrystals;
     const canAffordCharge =
@@ -510,7 +510,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
             </div>
             <div className="ios-glass-control flex items-center gap-1 rounded-full px-2.5 py-1">
               <Flame className="h-3.5 w-3.5 text-orange-500" />
-              <span className="tabular-nums text-xs font-bold">{progression.streakDays}d</span>
+              <span className="tabular-nums text-xs font-bold">{progression.streakDays ?? 0}d</span>
             </div>
             <button
               type="button"
@@ -1114,7 +1114,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                 {[...LEAGUES].reverse().map((lg) => {
                   const isCurrent = lg.id === progression.currentLeague;
                   const unlocked = isLeagueAtLeast(progression.currentLeague, lg.id);
-                  const lgAura = LEAGUE_AURA_STYLE[lg.id];
+                  const lgAura = LEAGUE_AURA_STYLE[lg.id] ?? LEAGUE_AURA_STYLE.bronze;
                   const tierAbilities = ABILITIES.filter((a) => a.requiredLeague === lg.id);
 
                   return (
@@ -1649,6 +1649,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
       <CrystalSheet
         open={logSheetOpen}
         onClose={() => setLogSheetOpen(false)}
+        zIndexClass="z-[76]"
         maxWidthClass="max-w-lg"
       >
         <div className="flex items-center justify-between gap-2">
