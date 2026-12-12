@@ -24,6 +24,10 @@ interface ThisWeekBlockerPlugin {
     fileName: string;
     vaultJson: string;
   }): Promise<{ ok: boolean }>;
+  addListener?(
+    eventName: 'permissionsChanged',
+    listenerFunc: (status: NativePermissionStatus) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
 }
 
 interface CapacitorWindow extends Window {
@@ -126,6 +130,31 @@ export async function requestNativePermission(
   } catch {
     // Ignore
   }
+}
+
+export function subscribeNativePermissionsChanged(
+  cb: (status: NativePermissionStatus) => void,
+): () => void {
+  const plugin = getPlugin();
+  if (!plugin?.addListener) return () => {};
+  let handle: { remove: () => Promise<void> } | null = null;
+  let disposed = false;
+  plugin
+    .addListener('permissionsChanged', (status) => {
+      if (!disposed) cb(status);
+    })
+    .then((h) => {
+      if (disposed) {
+        void h.remove();
+      } else {
+        handle = h;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    void handle?.remove();
+  };
 }
 
 export async function sendNativeNotification(

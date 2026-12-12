@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import {
   fetchNativePermissions,
   requestNativePermission,
+  subscribeNativePermissionsChanged,
 } from '../native/thisWeekBridge';
 import { NativePermissionStatus } from '../types';
 import { haptics } from '../utils/haptics';
@@ -55,18 +56,31 @@ export function PermissionsSheet({
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     const refresh = () => {
       fetchNativePermissions().then((status) => {
+        if (!active) return;
         setPerms(status);
         onStatusUpdated?.(status);
       });
     };
     refresh();
     window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
     document.addEventListener('visibilitychange', refresh);
+    const unsubNative = subscribeNativePermissionsChanged((status) => {
+      if (!active) return;
+      setPerms(status);
+      onStatusUpdated?.(status);
+    });
+    const pollTimer = window.setInterval(refresh, 500);
     return () => {
+      active = false;
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      unsubNative();
+      window.clearInterval(pollTimer);
     };
   }, [open, onStatusUpdated]);
 
@@ -119,9 +133,16 @@ export function PermissionsSheet({
   const handleGrant = async (type: PermItem['id']) => {
     haptics.tap();
     await requestNativePermission(type);
-    const updated = await fetchNativePermissions();
-    setPerms(updated);
-    onStatusUpdated?.(updated);
+    const syncOnce = async () => {
+      const updated = await fetchNativePermissions();
+      setPerms(updated);
+      onStatusUpdated?.(updated);
+    };
+    await syncOnce();
+    window.setTimeout(() => void syncOnce(), 150);
+    window.setTimeout(() => void syncOnce(), 450);
+    window.setTimeout(() => void syncOnce(), 900);
+    window.setTimeout(() => void syncOnce(), 1500);
   };
 
   return (

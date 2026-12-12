@@ -1,7 +1,21 @@
-import { CalendarClock, Clock, RefreshCw, Sparkles, X } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
-import { SUBJECT_META, SUGGEST_SESSION_CHIPS } from '../data/previewData';
 import {
+  CalendarClock,
+  Clock,
+  Lock,
+  MoonStar,
+  Pencil,
+  RefreshCw,
+  Scissors,
+  Shuffle,
+  Sparkles,
+  Unlock,
+  X,
+  Zap,
+} from 'lucide-react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { DAYS_ORDER, SUBJECT_META, SUGGEST_SESSION_CHIPS } from '../data/previewData';
+import {
+  DayOfWeek,
   FridayAnchor,
   FridayWeekOverrides,
   SlotSuggestion,
@@ -22,16 +36,18 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeProgressiveSelfStudyXp } from '../utils/progressionEngine';
 import {
-  getDayBusyIntervals,
-  isSlotActiveOnDate,
+  evaluateSchedulePreflight,
+  getWeekConflictHeatmap,
   minutesToHHMM,
   resolveFridayModeForWeek,
   suggestMultiDaySeriesSlots,
+  suggestMultiSessionPlan,
   suggestSlotsForTask,
 } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
+import { PreflightBanner } from './SeriesSessionPrimitives';
 
 export interface SmartSlotPickerPayload {
   title: string;
@@ -50,6 +66,13 @@ export interface SmartSlotPickerPayload {
   sessionNamesByDay?: Record<number, string>;
   allowSessionCount?: boolean;
   defaultSessionCount?: number;
+  allowOvernight?: boolean;
+  doubleOrNothing?: boolean;
+  isRescueContext?: boolean;
+  unfinishedPrereqTitles?: string[];
+  prefillDateISO?: string;
+  prefillStartTime?: string;
+  prefillEndTime?: string;
 }
 
 interface SmartSlotPickerSheetProps {
@@ -58,10 +81,16 @@ interface SmartSlotPickerSheetProps {
   slots: TimetableSlot[];
   fridayAnchor: FridayAnchor;
   fridayOverrides: FridayWeekOverrides;
-  onConfirmSlot: (suggestion: SlotSuggestion) => void;
+  onConfirmSlot: (suggestion: SlotSuggestion & { allowOvernight?: boolean; doubleOrNothing?: boolean }) => void;
   onConfirmBatchSlots?: (suggestions: SlotSuggestion[]) => void;
   onClose: () => void;
 }
+
+const HEATMAP_TONE_CLASSES: Record<'green' | 'amber' | 'red', string> = {
+  green: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200',
+  amber: 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+  red: 'border-rose-500/45 bg-rose-500/15 text-rose-800 dark:text-rose-200',
+};
 
 export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   open,
@@ -81,6 +110,16 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
   const [pickedIdx, setPickedIdx] = useState<number>(0);
   const [scanSpin, setScanSpin] = useState<number>(0);
   const [sessionCount, setSessionCount] = useState<number>(1);
+  const [allowOvernight, setAllowOvernight] = useState<boolean>(false);
+  const [excludedDays, setExcludedDays] = useState<DayOfWeek[]>([]);
+  const [splitPreviewPlan, setSplitPreviewPlan] = useState<SlotSuggestion[] | null>(null);
+  const [doubleOrNothing, setDoubleOrNothing] = useState<boolean>(false);
+
+  // Batch interactive controls
+  const [lockedByDayIdx, setLockedByDayIdx] = useState<Record<number, SlotSuggestion>>({});
+  const [shuffleOffsetByDayIdx, setShuffleOffsetByDayIdx] = useState<Record<number, number>>({});
+  const [durationOverrideByDayIdx, setDurationOverrideByDayIdx] = useState<Record<number, number>>({});
+  const [editingBatchDayIdx, setEditingBatchDayIdx] = useState<number | null>(null);
 
   // Manual controls
   const [manualDateISO, setManualDateISO] = useState<string>(todayISO);
@@ -91,25 +130,52 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
 
   useEffect(() => {
     if (!open || !target) return;
-    const clampedDur = Math.max(15, target.durationMins || 60);
+    const initDur = Math.max(15, target.durationMins || 60);
     const startMode = target.initialMode ?? 'auto';
     const initCount = Math.max(
       1,
-      Math.min(14, target.batchDayIndices?.length ?? target.defaultSessionCount ?? 1),
+      Math.min(21, target.batchDayIndices?.length ?? target.defaultSessionCount ?? 1),
     );
-    setDurMins(clampedDur);
+    setDurMins(initDur);
     setMode(startMode);
     setTimePref('any');
     setWeekOffset(0);
     setPickedIdx(0);
     setScanSpin(0);
     setSessionCount(initCount);
-    const defaultDate = startMode === 'manual' ? todayISO : addDaysISO(todayISO, 1);
+    setAllowOvernight(Boolean(target.allowOvernight));
+    setExcludedDays([]);
+    setSplitPreviewPlan(null);
+    setDoubleOrNothing(Boolean(target.doubleOrNothing));
+    setLockedByDayIdx({});
+    setShuffleOffsetByDayIdx({});
+    setDurationOverrideByDayIdx({});
+    setEditingBatchDayIdx(null);
+
+    const defaultDate =
+      target.prefillDateISO ?? (startMode === 'manual' ? todayISO : addDaysISO(todayISO, 1));
+    const startStr = target.prefillStartTime ?? '18:00';
+    const endRawMin = target.prefillEndTime
+      ? toMinutes(target.prefillEndTime)
+      : toMinutes(startStr) + initDur;
     setManualDateISO(defaultDate);
-    setManualStart('18:00');
-    setManualEnd(minutesToHHMM(Math.min(1410, toMinutes('18:00') + clampedDur)));
+    setManualStart(startStr);
+    setManualEnd(target.prefillEndTime ?? minutesToHHMM(endRawMin));
+    if (endRawMin > 1440) {
+      setAllowOvernight(true);
+    }
     setManualAutoBlock(target.autoBlockDefault ?? true);
   }, [open, target, todayISO]);
+
+  const weekHeatmap = useMemo(() => {
+    if (!open) return [];
+    return getWeekConflictHeatmap({
+      slots,
+      fridayAnchor,
+      fridayOverrides,
+      scanWeekOffset: weekOffset,
+    });
+  }, [open, slots, fridayAnchor, fridayOverrides, weekOffset]);
 
   const suggestions = useMemo(() => {
     if (!open || !target) return [];
@@ -131,6 +197,8 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       scanWeekOffset: weekOffset,
       deadlineISO: target.deadlineISO,
       importance: target.importance,
+      allowOvernight,
+      excludedDays,
     });
     if (scanSpin === 0 || list.length <= 1) return list;
     const shift = scanSpin % list.length;
@@ -146,6 +214,8 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     durMins,
     timePref,
     scanSpin,
+    allowOvernight,
+    excludedDays,
   ]);
 
   const canAdjustSessions = Boolean(
@@ -179,23 +249,94 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       fridayAnchor,
       fridayOverrides,
     );
-    return suggestMultiDaySeriesSlots({
-      slots,
-      subject: target.subject,
-      dayCount: effectiveBatchDayIndices.length,
-      dayIndices: effectiveBatchDayIndices,
-      durationMins: durMins,
-      sessionDurationsByDay: target.sessionDurationsByDay,
-      sessionNamesByDay: target.sessionNamesByDay,
-      timePreference: timePref,
-      autoBlockDefault: target.autoBlockDefault ?? true,
-      fridayWeekMode: fridayMode,
-      fridayAnchor,
-      fridayOverrides,
-      scanWeekOffset: weekOffset,
-      deadlineISO: target.deadlineISO,
-      importance: target.importance,
+
+    const mergedDurations: Record<number, number> = {
+      ...(target.sessionDurationsByDay ?? {}),
+      ...durationOverrideByDayIdx,
+    };
+
+    // Keep locked slots intact as extra busy obstacles while computing remaining days
+    const unlockedIndices = effectiveBatchDayIndices.filter((idx) => !lockedByDayIdx[idx]);
+    const virtualBusySlots: TimetableSlot[] = [
+      ...slots,
+      ...Object.entries(lockedByDayIdx).map(([idxStr, lockedSug]) => ({
+        id: `locked-virtual-${idxStr}`,
+        day: lockedSug.day,
+        specificDateISO: lockedSug.dateISO,
+        startTime: lockedSug.startTime,
+        endTime: lockedSug.endTime,
+        category: 'self-study' as const,
+        subject: target.subject,
+        title: `Locked S${idxStr}`,
+        subtitle: '',
+        autoBlock: true,
+      })),
+    ];
+
+    const computedUnlocked =
+      unlockedIndices.length > 0
+        ? suggestMultiDaySeriesSlots({
+            slots: virtualBusySlots,
+            subject: target.subject,
+            dayCount: unlockedIndices.length,
+            dayIndices: unlockedIndices,
+            durationMins: durMins,
+            sessionDurationsByDay: mergedDurations,
+            sessionNamesByDay: target.sessionNamesByDay,
+            timePreference: timePref,
+            autoBlockDefault: target.autoBlockDefault ?? true,
+            fridayWeekMode: fridayMode,
+            fridayAnchor,
+            fridayOverrides,
+            scanWeekOffset: weekOffset,
+            deadlineISO: target.deadlineISO,
+            importance: target.importance,
+            allowOvernight,
+            excludedDays,
+          })
+        : [];
+
+    // Apply per-session shuffle rotation on unlocked items
+    const resolvedByIdx = new Map<number, SlotSuggestion>();
+    for (const [idxStr, lockedSug] of Object.entries(lockedByDayIdx)) {
+      resolvedByIdx.set(Number(idxStr), lockedSug);
+    }
+    computedUnlocked.forEach((sug) => {
+      const idx = sug.seriesDayIndex ?? 1;
+      const shuffleShift = shuffleOffsetByDayIdx[idx] ?? 0;
+      if (shuffleShift > 0) {
+        const altCands = suggestSlotsForTask({
+          slots: virtualBusySlots,
+          subject: target.subject,
+          durationMins: mergedDurations[idx] ?? sug.durationMins,
+          timePreference: timePref,
+          autoBlockDefault: target.autoBlockDefault ?? true,
+          fridayWeekMode: fridayMode,
+          fridayAnchor,
+          fridayOverrides,
+          scanWeekOffset: weekOffset + (shuffleShift >= 3 ? 1 : 0),
+          deadlineISO: target.deadlineISO,
+          importance: target.importance,
+          allowOvernight,
+          excludedDays,
+        });
+        const alt = altCands[shuffleShift % Math.max(1, altCands.length)];
+        if (alt) {
+          resolvedByIdx.set(idx, {
+            ...alt,
+            id: sug.id,
+            seriesDayIndex: idx,
+            sessionTitle: sug.sessionTitle,
+          });
+          return;
+        }
+      }
+      resolvedByIdx.set(idx, sug);
     });
+
+    return effectiveBatchDayIndices
+      .map((idx) => resolvedByIdx.get(idx))
+      .filter((s): s is SlotSuggestion => Boolean(s));
   }, [
     open,
     target,
@@ -208,46 +349,85 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
     slots,
     durMins,
     timePref,
+    allowOvernight,
+    excludedDays,
+    lockedByDayIdx,
+    shuffleOffsetByDayIdx,
+    durationOverrideByDayIdx,
   ]);
 
-  const manualConflictLabels = useMemo(() => {
-    if (!open || mode !== 'manual' || !manualDateISO) return [];
-    const sMin = toMinutes(manualStart);
-    const eMin = toMinutes(manualEnd);
-    if (eMin <= sMin) return [];
+  const manualPreflight = useMemo(() => {
+    if (!open || mode !== 'manual' || !manualDateISO || !target) return null;
     const targetDay = getDayOfWeek(parseISODateLocal(manualDateISO));
-    const resolver = { anchor: fridayAnchor, overrides: fridayOverrides };
-    const daySlots = slots.filter((s) => {
-      const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
-      return sDay === targetDay && isSlotActiveOnDate(s, resolver, manualDateISO);
+    return evaluateSchedulePreflight({
+      slots,
+      day: targetDay,
+      dateISO: manualDateISO,
+      startTime: manualStart,
+      endTime: manualEnd,
+      deadlineISO: target.deadlineISO,
+      unfinishedPrereqTitles: target.unfinishedPrereqTitles,
+      fridayAnchor,
+      fridayOverrides,
     });
-    const busy = getDayBusyIntervals(daySlots, targetDay);
-    return busy
-      .filter((b) => b.startMin < eMin && b.endMin > sMin)
-      .map((b) => {
-        const matched = b.slotId ? daySlots.find((s) => s.id === b.slotId) : undefined;
-        const name =
-          b.kind === 'transit'
-            ? matched
-              ? `Travel (${matched.title})`
-              : 'Travel buffer'
-            : matched?.title ?? 'Busy slot';
-        return `${name} (${formatTime12h(minutesToHHMM(b.startMin))}–${formatTime12h(minutesToHHMM(b.endMin))})`;
-      });
-  }, [open, mode, manualDateISO, manualStart, manualEnd, slots, fridayAnchor, fridayOverrides]);
+  }, [open, mode, manualDateISO, manualStart, manualEnd, target, slots, fridayAnchor, fridayOverrides]);
 
   if (!target) return null;
   const subj = SUBJECT_META[target.subject];
   const selectedSug = suggestions[pickedIdx] ?? suggestions[0] ?? null;
   const effectiveSeriesDayIndex = target.seriesDayIndex ?? effectiveBatchDayIndices?.[0];
 
+  const durHoursPart = Math.floor(durMins / 60);
+  const durMinsPart = durMins % 60;
   const manualDur = getDurationMinutes(manualStart, manualEnd);
   const manualValid = manualDur > 0 && Boolean(manualDateISO);
+
+  const handleSetDurationFromHM = (nextH: number, nextM: number) => {
+    const cleanH = Math.max(0, Math.min(18, Number.isFinite(nextH) ? nextH : 0));
+    const cleanM = Math.max(0, Math.min(59, Number.isFinite(nextM) ? nextM : 0));
+    const total = Math.max(15, cleanH * 60 + cleanM);
+    setDurMins(total);
+    setSplitPreviewPlan(null);
+    setPickedIdx(0);
+    if (mode === 'manual') {
+      const endTotal = toMinutes(manualStart) + total;
+      setManualEnd(minutesToHHMM(endTotal));
+      if (endTotal > 1440) setAllowOvernight(true);
+    }
+  };
+
+  const handleTriggerOptionalSplit = () => {
+    if (!target) return;
+    haptics.tap();
+    const targetDays = getWeekDaysForOffset(weekOffset, new Date());
+    const fridayMode = resolveFridayModeForWeek(
+      targetDays[0]?.dateISO ?? todayISO,
+      fridayAnchor,
+      fridayOverrides,
+    );
+    const plan = suggestMultiSessionPlan({
+      slots,
+      subject: target.subject,
+      totalRemainingMins: durMins,
+      chunkMins: Math.min(120, Math.max(45, Math.round(durMins / 2 / 15) * 15)),
+      timePreference: timePref,
+      autoBlockDefault: target.autoBlockDefault ?? true,
+      fridayWeekMode: fridayMode,
+      fridayAnchor,
+      fridayOverrides,
+      scanWeekOffset: weekOffset,
+      deadlineISO: target.deadlineISO,
+      importance: target.importance,
+      allowOvernight,
+    });
+    setSplitPreviewPlan(plan);
+  };
 
   const handleConfirmManual = () => {
     if (!manualValid) return;
     const dObj = parseISODateLocal(manualDateISO);
-    const sug: SlotSuggestion = {
+    const crossesMidnight = toMinutes(manualEnd) <= toMinutes(manualStart);
+    const sug: SlotSuggestion & { allowOvernight?: boolean; doubleOrNothing?: boolean } = {
       id: `manual-${Date.now()}`,
       day: getDayOfWeek(dObj),
       dateISO: manualDateISO,
@@ -258,9 +438,19 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
       autoBlock: manualAutoBlock,
       seriesDayIndex: effectiveSeriesDayIndex,
       targetSessionId: target.targetSessionId,
+      allowOvernight: allowOvernight || crossesMidnight,
+      doubleOrNothing,
     };
     haptics.success();
     onConfirmSlot(sug);
+  };
+
+  const toggleExcludedDay = (d: DayOfWeek) => {
+    haptics.tick();
+    setExcludedDays((prev) =>
+      prev.includes(d) ? prev.filter((x) => x !== d) : prev.length < 6 ? [...prev, d] : prev,
+    );
+    setPickedIdx(0);
   };
 
   return (
@@ -309,16 +499,17 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
 
       {mode === 'auto' ? (
         <div className="mt-3 space-y-3">
-          {/* Duration selector */}
+          {/* Uncapped Duration Selector: Presets + Custom Hours/Minutes */}
           <div>
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Session length
+                Session length (no limit)
               </p>
               <span className="tabular-nums text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                +{computeProgressiveSelfStudyXp(durMins)} XP
+                {formatDuration(durMins)} · +{computeProgressiveSelfStudyXp(durMins)} XP
               </span>
             </div>
+
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {SUGGEST_SESSION_CHIPS.map((mins) => (
                 <button
@@ -327,9 +518,10 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   onClick={() => {
                     haptics.tick();
                     setDurMins(mins);
+                    setSplitPreviewPlan(null);
                     setPickedIdx(0);
                   }}
-                  className={`min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                  className={`min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors ${
                     durMins === mins
                       ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                       : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100/85'
@@ -338,6 +530,53 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   {formatDuration(mins)}
                 </button>
               ))}
+            </div>
+
+            {/* Custom H + M Duration Inputs + Overnight Toggle */}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <div className="ios-glass-control flex items-center gap-1.5 rounded-full px-3 py-1">
+                <span className="text-[10.5px] font-semibold text-[#0B234A]/70 dark:text-sky-200/75">
+                  Custom:
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={18}
+                  value={durHoursPart}
+                  onChange={(e) => handleSetDurationFromHM(Number(e.target.value), durMinsPart)}
+                  aria-label="Custom session hours"
+                  className="tabular-nums w-9 bg-transparent text-center text-xs font-bold text-[#07142B] focus:outline-none dark:text-white"
+                />
+                <span className="text-[10.5px] font-semibold opacity-70">h</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={5}
+                  value={durMinsPart}
+                  onChange={(e) => handleSetDurationFromHM(durHoursPart, Number(e.target.value))}
+                  aria-label="Custom session minutes"
+                  className="tabular-nums w-9 bg-transparent text-center text-xs font-bold text-[#07142B] focus:outline-none dark:text-white"
+                />
+                <span className="text-[10.5px] font-semibold opacity-70">m</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tick();
+                  setAllowOvernight((v) => !v);
+                  setPickedIdx(0);
+                }}
+                className={`inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                  allowOvernight
+                    ? 'bg-indigo-600 text-white shadow-sm dark:bg-indigo-500'
+                    : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-200/80'
+                }`}
+              >
+                <MoonStar className="h-3 w-3" />
+                <span>Overnight 12 AM+</span>
+              </button>
             </div>
           </div>
 
@@ -350,6 +589,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   { id: 'morning', label: 'Morning' },
                   { id: 'afternoon', label: 'Afternoon' },
                   { id: 'night', label: 'Night' },
+                  { id: 'late-night', label: '🦉 Late' },
                 ] as const
               ).map((pref) => (
                 <button
@@ -390,6 +630,56 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   {wOff === 0 ? 'This Week' : 'Next Week'}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Conflict Heatmap + Excluded Days Constraints (#10) */}
+          <div className="ios-glass-control rounded-[20px] p-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[10.5px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                Week Load Heatmap · Tap a day to exclude
+              </span>
+              {excludedDays.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setExcludedDays([])}
+                  className="text-[10.5px] font-semibold text-blue-600 dark:text-cyan-300"
+                >
+                  Clear skip ({excludedDays.length})
+                </button>
+              )}
+            </div>
+            <div className="mt-1.5 grid grid-cols-7 gap-1">
+              {(weekHeatmap.length > 0
+                ? weekHeatmap
+                : DAYS_ORDER.map((day) => ({
+                    day,
+                    dateISO: todayISO,
+                    busyHours: 0,
+                    maxFreeGapMins: 480,
+                    tone: 'green' as const,
+                  }))
+              ).map((cell) => {
+                const isExcluded = excludedDays.includes(cell.day);
+                return (
+                  <button
+                    key={cell.day}
+                    type="button"
+                    onClick={() => toggleExcludedDay(cell.day)}
+                    title={`${cell.day}: ${cell.busyHours}h busy · max ${formatDuration(cell.maxFreeGapMins)} gap`}
+                    className={`flex flex-col items-center rounded-xl border py-1 text-center transition-all ${
+                      isExcluded
+                        ? 'border-slate-400/35 bg-slate-500/15 opacity-45 line-through'
+                        : HEATMAP_TONE_CLASSES[cell.tone]
+                    }`}
+                  >
+                    <span className="text-[10px] font-bold">{cell.day}</span>
+                    <span className="tabular-nums text-[9px] font-semibold opacity-80">
+                      {Math.floor(cell.maxFreeGapMins / 60)}h
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -443,10 +733,10 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   </span>
                   <button
                     type="button"
-                    disabled={sessionCount >= 14}
+                    disabled={sessionCount >= 21}
                     onClick={() => {
                       haptics.tick();
-                      setSessionCount((c) => Math.min(14, c + 1));
+                      setSessionCount((c) => Math.min(21, c + 1));
                     }}
                     aria-label="Increase sessions"
                     className="inline-flex h-[30px] w-7 items-center justify-center rounded-full text-xs font-bold disabled:opacity-35"
@@ -458,12 +748,32 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             </div>
           )}
 
-          {/* Suggested Windows List (Single Day OR Multi-Day Series Batch) */}
+          {/* Rescue Double-or-Nothing Risk Mode (#14) */}
+          {(target.isRescueContext || target.doubleOrNothing !== undefined) && (
+            <div className="ios-glass-control flex items-center justify-between gap-2 rounded-[18px] border border-amber-500/35 px-3.5 py-2">
+              <div className="min-w-0">
+                <p className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300">
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Double-or-Nothing Rescue</span>
+                </p>
+                <p className="text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
+                  +40 bonus XP on win · -100 XP extra risk on second miss
+                </p>
+              </div>
+              <LiquidSwitch
+                checked={doubleOrNothing}
+                onToggle={() => setDoubleOrNothing((v) => !v)}
+                ariaLabel="Toggle Double-or-Nothing Rescue"
+              />
+            </div>
+          )}
+
+          {/* Suggested Windows List (Interactive Batch OR Horizontal Top-4 Candidate Carousel) */}
           {isBatchAutoMode ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                  Matched {sessionCount}-Session Schedule
+                  Interactive {sessionCount}-Session Batch
                 </p>
                 <span className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
                   {batchSuggestions.length} matched
@@ -472,31 +782,138 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
 
               {batchSuggestions.length === 0 ? (
                 <div className="ios-glass-control rounded-[20px] p-4 text-center text-xs text-[#0B234A]/75 dark:text-sky-200/80">
-                  No open {formatDuration(durMins)} gaps found across the next 2 weeks. Try a shorter duration or Pick Date &amp; Time.
+                  No open {formatDuration(durMins)} gaps found across the next 2 weeks. Try enabling Overnight 12 AM+, adjusting excluded days, or switching to Pick Date &amp; Time.
                 </div>
               ) : (
-                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
                   {batchSuggestions.map((sug, idx) => {
                     const dayNum = sug.seriesDayIndex ?? idx + 1;
                     const sessionHeading = sug.sessionTitle
                       ? `S${dayNum} · ${sug.sessionTitle}`
                       : `S${dayNum}`;
+                    const isLocked = Boolean(lockedByDayIdx[dayNum]);
+                    const isEditing = editingBatchDayIdx === dayNum;
+                    const currentDur = durationOverrideByDayIdx[dayNum] ?? sug.durationMins;
+
                     return (
                       <div
-                        key={sug.id}
-                        className="ios-glass-control flex items-center justify-between gap-3 rounded-[18px] px-3.5 py-2.5"
+                        key={`${dayNum}-${sug.dateISO}-${sug.startTime}`}
+                        className={`ios-glass-control rounded-[18px] border p-3 transition-colors ${
+                          isLocked
+                            ? 'border-emerald-500/45 bg-emerald-500/10'
+                            : 'border-transparent'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <p className="tabular-nums truncate text-xs font-bold text-[#07142B] dark:text-white">
-                            {sessionHeading} · {sug.day} {sug.dateISO ? formatShortDateISO(sug.dateISO) : ''}
-                          </p>
-                          <p className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
-                            {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
-                          </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="tabular-nums truncate text-xs font-bold text-[#07142B] dark:text-white">
+                              {sessionHeading} · {sug.day} {sug.dateISO ? formatShortDateISO(sug.dateISO) : ''}
+                            </p>
+                            <p className="tabular-nums text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
+                              {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tick();
+                                setLockedByDayIdx((prev) => {
+                                  if (prev[dayNum]) {
+                                    const next = { ...prev };
+                                    delete next[dayNum];
+                                    return next;
+                                  }
+                                  return { ...prev, [dayNum]: sug };
+                                });
+                              }}
+                              aria-label={isLocked ? 'Unlock session slot' : 'Lock session slot'}
+                              className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs ${
+                                isLocked
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'ios-glass-tile text-[#0B234A]/80 dark:text-sky-200'
+                              }`}
+                            >
+                              {isLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isLocked}
+                              onClick={() => {
+                                haptics.tick();
+                                setShuffleOffsetByDayIdx((prev) => ({
+                                  ...prev,
+                                  [dayNum]: (prev[dayNum] ?? 0) + 1,
+                                }));
+                              }}
+                              aria-label="Shuffle this session"
+                              className="ios-glass-tile inline-flex h-7 w-7 items-center justify-center rounded-full text-xs disabled:opacity-40"
+                            >
+                              <Shuffle className="h-3 w-3" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setEditingBatchDayIdx(isEditing ? null : dayNum)}
+                              aria-label="Edit session slot inline"
+                              className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs ${
+                                isEditing ? 'bg-blue-600 text-white' : 'ios-glass-tile'
+                              }`}
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
-                        <span className="shrink-0 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
-                          Free Gap
-                        </span>
+
+                        {isEditing && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/25 pt-2 dark:border-sky-300/15">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tick();
+                                const nextDur = Math.max(15, currentDur - 15);
+                                setDurationOverrideByDayIdx((prev) => ({ ...prev, [dayNum]: nextDur }));
+                              }}
+                              className="ios-glass-tile rounded-full px-2.5 py-1 text-[10.5px] font-bold"
+                            >
+                              -15m
+                            </button>
+                            <span className="tabular-nums text-[11px] font-bold">
+                              {formatDuration(currentDur)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tick();
+                                const nextDur = currentDur + 15;
+                                setDurationOverrideByDayIdx((prev) => ({ ...prev, [dayNum]: nextDur }));
+                              }}
+                              className="ios-glass-tile rounded-full px-2.5 py-1 text-[10.5px] font-bold"
+                            >
+                              +15m
+                            </button>
+                            <input
+                              type="date"
+                              value={sug.dateISO ?? todayISO}
+                              onChange={(e) => {
+                                const newDate = e.target.value;
+                                if (!newDate) return;
+                                const dObj = parseISODateLocal(newDate);
+                                setLockedByDayIdx((prev) => ({
+                                  ...prev,
+                                  [dayNum]: {
+                                    ...sug,
+                                    dateISO: newDate,
+                                    day: getDayOfWeek(dObj),
+                                  },
+                                }));
+                              }}
+                              className="ios-glass-tile ml-auto rounded-full px-2.5 py-1 text-[10.5px] font-semibold"
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -522,7 +939,9 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold text-[#07142B] dark:text-white">
-                    {effectiveSeriesDayIndex ? `Best Open Windows · S${effectiveSeriesDayIndex}` : 'Best Open Windows'}
+                    {effectiveSeriesDayIndex
+                      ? `Top Open Windows · S${effectiveSeriesDayIndex}`
+                      : 'Top Open Windows'}
                   </p>
                   <button
                     type="button"
@@ -531,57 +950,141 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                       setScanSpin((c) => c + 1);
                       setPickedIdx(0);
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-cyan-300"
+                    className="ios-glass-control inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold text-blue-600 dark:text-cyan-300"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>Shuffle options</span>
+                    <span>Shuffle</span>
                   </button>
                 </div>
 
                 {suggestions.length === 0 ? (
-                  <div className="ios-glass-control rounded-[20px] p-4 text-center text-xs text-[#0B234A]/75 dark:text-sky-200/80">
-                    No clean {formatDuration(durMins)} gap found in this week. Try shorter duration or Pick Date &amp; Time.
+                  <div className="ios-glass-control space-y-2.5 rounded-[20px] p-4 text-center text-xs text-[#0B234A]/80 dark:text-sky-200/85">
+                    <p>
+                      No single unbroken {formatDuration(durMins)} gap fit this week.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {!allowOvernight && (
+                        <button
+                          type="button"
+                          onClick={() => setAllowOvernight(true)}
+                          className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3.5 py-2 text-[11px] font-semibold text-white"
+                        >
+                          <MoonStar className="h-3.5 w-3.5" />
+                          <span>Try Overnight 12 AM+</span>
+                        </button>
+                      )}
+                      {onConfirmBatchSlots && durMins >= 90 && (
+                        <button
+                          type="button"
+                          onClick={handleTriggerOptionalSplit}
+                          className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-3.5 py-2 text-[11px] font-semibold text-white"
+                        >
+                          <Scissors className="h-3.5 w-3.5" />
+                          <span>Split {formatDuration(durMins)} Across Free Gaps</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
-                  suggestions.slice(0, 4).map((sug, idx) => {
-                    const isSelected = idx === pickedIdx;
-                    return (
-                      <button
-                        key={sug.id}
-                        type="button"
-                        onClick={() => {
-                          haptics.tick();
-                          setPickedIdx(idx);
-                        }}
-                        className={`flex w-full items-center justify-between gap-3 rounded-[20px] border p-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-blue-500 bg-blue-500/15 dark:border-cyan-300 dark:bg-cyan-400/15'
-                            : 'ios-glass-control border-transparent'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#07142B] dark:text-white">
-                            {sug.day} · {sug.dateISO ? formatShortDateISO(sug.dateISO) : 'This week'}
-                          </p>
-                          <p className="tabular-nums mt-0.5 text-[11px] font-semibold text-blue-700 dark:text-cyan-200">
-                            {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)} ({formatDuration(sug.durationMins)})
-                          </p>
-                          <p className="mt-0.5 truncate text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
-                            {sug.reason}
-                          </p>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                  /* Top-4 Horizontal Snap Carousel (#27) */
+                  <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1">
+                    {suggestions.slice(0, 4).map((sug, idx) => {
+                      const isSelected = idx === pickedIdx;
+                      const fitBadge =
+                        idx === 0
+                          ? 'Best fit'
+                          : sug.deadlineFit === 'before-deadline'
+                            ? 'Fits deadline ✅'
+                            : sug.deadlineFit === 'after-deadline'
+                              ? 'Tight ⚠️'
+                              : 'Clean gap';
+                      return (
+                        <button
+                          key={sug.id}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setPickedIdx(idx);
+                          }}
+                          className={`min-w-[235px] shrink-0 snap-start rounded-[22px] border p-3.5 text-left transition-all ${
                             isSelected
-                              ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
-                              : 'bg-blue-500/12 text-blue-700 dark:text-sky-200'
+                              ? 'border-blue-500 bg-blue-500/16 shadow-md dark:border-cyan-300 dark:bg-cyan-400/16'
+                              : 'ios-glass-control border-transparent'
                           }`}
                         >
-                          {isSelected ? 'Selected' : 'Pick'}
-                        </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[#07142B] dark:text-white">
+                              {sug.day} · {sug.dateISO ? formatShortDateISO(sug.dateISO) : 'This week'}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                                fitBadge.includes('⚠️')
+                                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                                  : isSelected
+                                    ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                                    : 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {fitBadge}
+                            </span>
+                          </div>
+                          <p className="tabular-nums mt-1.5 text-base font-extrabold text-blue-700 dark:text-cyan-200">
+                            {formatTime12h(sug.startTime)} – {formatTime12h(sug.endTime)}
+                          </p>
+                          <p className="mt-1 line-clamp-2 text-[10.5px] font-medium text-[#0B234A]/75 dark:text-sky-200/80">
+                            {formatDuration(sug.durationMins)} · {sug.reason}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Optional Split Preview Panel */}
+                {splitPreviewPlan && splitPreviewPlan.length > 0 && onConfirmBatchSlots && (
+                  <div className="ios-glass-control space-y-2 rounded-[20px] border border-blue-500/35 p-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold text-blue-700 dark:text-cyan-300">
+                        Split Plan ({splitPreviewPlan.length} sessions)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSplitPreviewPlan(null)}
+                        className="text-[11px] font-semibold opacity-70"
+                      >
+                        Cancel
                       </button>
-                    );
-                  })
+                    </div>
+                    <div className="space-y-1">
+                      {splitPreviewPlan.map((part, pIdx) => (
+                        <p key={part.id} className="tabular-nums text-[11px] font-medium">
+                          Part {pIdx + 1}: {part.day} {part.dateISO ? formatShortDateISO(part.dateISO) : ''} · {formatTime12h(part.startTime)}–{formatTime12h(part.endTime)} ({formatDuration(part.durationMins)})
+                        </p>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.success();
+                        onConfirmBatchSlots(splitPreviewPlan);
+                      }}
+                      className="min-h-[40px] w-full rounded-full bg-blue-600 text-xs font-bold text-white"
+                    >
+                      Confirm Split Schedule ({splitPreviewPlan.length} blocks)
+                    </button>
+                  </div>
+                )}
+
+                {/* Manual split CTA if unbroken options exist and user wants to split anyway */}
+                {suggestions.length > 0 && durMins >= 150 && onConfirmBatchSlots && !splitPreviewPlan && (
+                  <button
+                    type="button"
+                    onClick={handleTriggerOptionalSplit}
+                    className="inline-flex w-full items-center justify-center gap-1.5 text-[11px] font-semibold text-[#0B234A]/75 underline decoration-dotted dark:text-sky-200/80"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    <span>Prefer splitting {formatDuration(durMins)} across smaller gaps?</span>
+                  </button>
                 )}
               </div>
 
@@ -595,6 +1098,9 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                     ...selectedSug,
                     seriesDayIndex: effectiveSeriesDayIndex,
                     targetSessionId: target.targetSessionId,
+                    allowOvernight:
+                      allowOvernight || toMinutes(selectedSug.endTime) <= toMinutes(selectedSug.startTime),
+                    doubleOrNothing,
                   });
                 }}
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] disabled:opacity-45 dark:bg-blue-500"
@@ -669,6 +1175,7 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
               </span>
               <span className="tabular-nums text-sm font-bold text-[#07142B] dark:text-white">
                 {formatTime12h(manualEnd)}
+                {toMinutes(manualEnd) <= toMinutes(manualStart) ? ' (+1d)' : ''}
               </span>
             </button>
           </div>
@@ -682,10 +1189,11 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   type="button"
                   onClick={() => {
                     haptics.tick();
-                    const nextEnd = Math.min(1425, toMinutes(manualStart) + mins);
-                    setManualEnd(minutesToHHMM(nextEnd));
+                    const nextEndMin = toMinutes(manualStart) + mins;
+                    setManualEnd(minutesToHHMM(nextEndMin));
+                    if (nextEndMin > 1440) setAllowOvernight(true);
                   }}
-                  className={`tabular-nums min-h-[32px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                  className={`tabular-nums min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition-colors ${
                     active
                       ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                       : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100/85'
@@ -697,18 +1205,15 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             })}
           </div>
 
-          {manualValid && (
-            <div
-              className={`rounded-[18px] px-3.5 py-2 text-[11px] font-medium ${
-                manualConflictLabels.length > 0
-                  ? 'border border-amber-500/40 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                  : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-              }`}
-            >
-              {manualConflictLabels.length > 0
-                ? `Overlaps: ${manualConflictLabels.slice(0, 2).join(', ')}`
-                : 'Clean open window · No timetable overlaps'}
-            </div>
+          {/* Pre-Flight Check Banner (#11) */}
+          {manualValid && manualPreflight && (
+            <PreflightBanner
+              hasConflict={manualPreflight.hasConflict}
+              conflictDetail={manualPreflight.conflictDetail}
+              loadWarning={manualPreflight.loadWarning}
+              deadlineSummary={manualPreflight.deadlineSummary}
+              prereqWarning={manualPreflight.prereqWarning}
+            />
           )}
 
           <div className="ios-glass-control flex items-center justify-between rounded-[20px] px-4 py-2.5">
@@ -743,10 +1248,12 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
               onChange={(val) => {
                 if (clockTarget === 'start') {
                   setManualStart(val);
-                  const nextEnd = Math.min(1425, toMinutes(val) + durMins);
-                  setManualEnd(minutesToHHMM(nextEnd));
+                  const nextEndMin = toMinutes(val) + durMins;
+                  setManualEnd(minutesToHHMM(nextEndMin));
+                  if (nextEndMin > 1440) setAllowOvernight(true);
                 } else {
                   setManualEnd(val);
+                  if (toMinutes(val) <= toMinutes(manualStart)) setAllowOvernight(true);
                 }
               }}
               onClose={() => setClockTarget(null)}

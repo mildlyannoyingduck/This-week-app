@@ -3,12 +3,24 @@ export function toMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
-export function getDurationMinutes(start: string, end: string): number {
+export function crossesMidnight(start: string, end: string): boolean {
+  const s = toMinutes(start);
+  const e = toMinutes(end);
+  return s > 0 && e < s && end !== '00:00';
+}
+
+export function toExtendedEndMinutes(start: string, end: string): number {
   const s = toMinutes(start);
   let e = toMinutes(end);
-  if (end === '00:00' && s > 0) {
-    e = 1440;
+  if (s > 0 && (end === '00:00' || e < s)) {
+    e += 1440;
   }
+  return Math.max(s, e);
+}
+
+export function getDurationMinutes(start: string, end: string): number {
+  const s = toMinutes(start);
+  const e = toExtendedEndMinutes(start, end);
   return Math.max(0, e - s);
 }
 
@@ -28,13 +40,17 @@ export function getSessionIntervalWindow(slot: {
 }): SessionIntervalWindow | null {
   if (!slot.intervalStartTime || !slot.intervalEndTime) return null;
   const s = toMinutes(slot.startTime);
-  const eRaw = toMinutes(slot.endTime);
-  const e = slot.endTime === '00:00' && s > 0 ? 1440 : eRaw;
+  const e = toExtendedEndMinutes(slot.startTime, slot.endTime);
   if (e <= s) return null;
 
-  const is = toMinutes(slot.intervalStartTime);
-  const ieRaw = toMinutes(slot.intervalEndTime);
-  const ie = slot.intervalEndTime === '00:00' && is > 0 ? 1440 : ieRaw;
+  let is = toMinutes(slot.intervalStartTime);
+  let ie = toMinutes(slot.intervalEndTime);
+  if (e > 1440) {
+    if (is < s) is += 1440;
+    if (ie < s || ie < is) ie += 1440;
+  } else if (slot.intervalEndTime === '00:00' && is > 0) {
+    ie = 1440;
+  }
   if (is < s || ie > e || ie <= is) return null;
 
   const durationMins = ie - is;
@@ -75,10 +91,9 @@ export function getEffectiveDurationMinutes(slot: {
 }
 
 function minsToHHMM(mins: number): string {
-  const clamped = Math.max(0, Math.min(1440, Math.round(mins)));
-  if (clamped === 1440) return '00:00';
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
+  const wrapped = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -87,7 +102,7 @@ export function computeDefaultIntervalWindow(
   endTime: string,
 ): { intervalStartTime: string; intervalEndTime: string } {
   const s = toMinutes(startTime);
-  const e = endTime === '00:00' && s > 0 ? 1440 : toMinutes(endTime);
+  const e = toExtendedEndMinutes(startTime, endTime);
   const span = Math.max(0, e - s);
   const breakDur = span >= 120 ? 30 : span >= 45 ? 15 : Math.max(5, Math.floor(span / 3));
   const rawStart = s + Math.floor((span - breakDur) / 2);

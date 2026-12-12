@@ -183,7 +183,7 @@ export function getSlotCheckStyle(
 }
 
 export const CLASS_SESSION_KINDS: SessionKind[] = ['live', 'recording', 'discussion'];
-export const SELF_STUDY_SESSION_KINDS: SessionKind[] = ['study', 'questions'];
+export const SELF_STUDY_SESSION_KINDS: SessionKind[] = ['study', 'revision', 'questions'];
 
 export const SESSION_KIND_META: Record<
   SessionKind,
@@ -233,6 +233,15 @@ export const SESSION_KIND_META: Record<
     pillActive: 'bg-emerald-600 text-white shadow-sm dark:bg-emerald-500',
     badgeText: 'text-emerald-700 dark:text-emerald-300',
   },
+  revision: {
+    id: 'revision',
+    category: 'self-study',
+    label: 'Revision',
+    short: 'Revise',
+    description: 'Active summary consolidation, flashcards, and missed-class review',
+    pillActive: 'bg-teal-600 text-white shadow-sm dark:bg-teal-500',
+    badgeText: 'text-teal-700 dark:text-teal-300',
+  },
   questions: {
     id: 'questions',
     category: 'self-study',
@@ -242,6 +251,15 @@ export const SESSION_KIND_META: Record<
     pillActive: 'bg-amber-500 text-white shadow-sm dark:bg-amber-500',
     badgeText: 'text-amber-700 dark:text-amber-300',
   },
+};
+
+export const DEFAULT_KIND_ICONS: Record<SessionKind, string> = {
+  live: '🏫',
+  recording: '🎥',
+  discussion: '🗣️',
+  study: '📖',
+  revision: '🔁',
+  questions: '✏️',
 };
 
 export function resolveSlotSessionKind(
@@ -261,6 +279,9 @@ export function resolveSlotSessionKind(
   }
   if (lowTitle.includes('question') || lowTitle.includes('paper') || lowTitle.includes('mcq')) {
     return 'questions';
+  }
+  if (lowTitle.includes('revision') || lowTitle.includes('revise') || lowTitle.includes('recall')) {
+    return 'revision';
   }
   return 'study';
 }
@@ -282,7 +303,7 @@ export function formatSessionKindLabel(
   return `${prefix} · ${meta.label}${speedSuffix}`;
 }
 
-export const SUGGEST_SESSION_CHIPS = [30, 45, 60, 90, 120, 180];
+export const SUGGEST_SESSION_CHIPS = [30, 45, 60, 90, 120, 180, 240, 300];
 
 export const SYLLABUS_UNITS: Record<SubjectId, SyllabusUnit[]> = {
   biology: [

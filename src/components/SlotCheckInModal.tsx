@@ -5,8 +5,10 @@ import {
   Clock,
   ScrollText,
   Split,
+  Swords,
   Trophy,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { getSlotVisualMeta } from '../data/previewData';
@@ -18,7 +20,7 @@ import {
   computeSlotReward,
 } from '../utils/progressionEngine';
 import { formatDuration, formatTime12h, getEffectiveDurationMinutes, getSessionIntervalWindow } from '../utils/timeUtils';
-import { CrystalSheet } from './FluidControls';
+import { CrystalSheet, LiquidSwitch } from './FluidControls';
 
 export interface PendingCheckInItem {
   key: string; // `${dateISO}::${slot.id}`
@@ -30,9 +32,10 @@ interface SlotCheckInModalProps {
   queue: PendingCheckInItem[];
   missedItems?: MissedLessonItem[];
   pardonScrollCharges?: number;
+  redemptionStats?: { attempts: number; wins: number };
   onComplete: (item: PendingCheckInItem) => void;
   onSplitAndFinish: (item: PendingCheckInItem, percentDone: number) => void;
-  onMissedChooseRescue: (item: PendingCheckInItem) => void;
+  onMissedChooseRescue: (item: PendingCheckInItem, doubleOrNothing?: boolean) => void;
   onMissedDrop: (item: PendingCheckInItem) => void;
   onDoubleBustLock: (item: PendingCheckInItem) => void;
   onUsePardonScroll?: (item: PendingCheckInItem) => void;
@@ -43,6 +46,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
   queue,
   missedItems,
   pardonScrollCharges = 0,
+  redemptionStats,
   onComplete,
   onSplitAndFinish,
   onMissedChooseRescue,
@@ -54,10 +58,12 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
   const current = queue[0] ?? null;
   const [step, setStep] = useState<'ask' | 'split' | 'missed-rescue'>('ask');
   const [splitPercent, setSplitPercent] = useState<number>(50);
+  const [doubleOrNothing, setDoubleOrNothing] = useState<boolean>(false);
 
   useEffect(() => {
     setStep('ask');
     setSplitPercent(50);
+    setDoubleOrNothing(false);
   }, [current?.key]);
 
   if (!current) return null;
@@ -73,9 +79,10 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
   const reward = computeSlotReward(slot, missedItems);
   const rescueReward = computeSlotReward({ ...slot, isRescueSlot: true }, missedItems);
   const penalty = computeSlotPenalty(slot, missedItems);
-  const winXp = reward.xp;
+  const winXp = reward.xp + (isRescue && slot.doubleOrNothing ? 40 : 0);
   const winCry = reward.cry;
   const splitXp = Math.max(5, Math.round((winXp * splitPercent) / 100));
+  const missRescueXp = penalty.doubleBustXp - (isRescue && slot.doubleOrNothing ? 100 : 0);
 
   return (
     <CrystalSheet
@@ -91,13 +98,14 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             End-of-Session Check-In {queue.length > 1 ? `· 1 of ${queue.length}` : ''}
           </p>
           <h2 className="mt-0.5 text-lg font-semibold text-[#07142B] dark:text-white">
-            Did you finish this session?
+            {isRescue ? 'Redemption Retry Check-In' : 'Did you finish this session?'}
           </h2>
         </div>
 
         {isRescue && (
-          <span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-            COMEBACK · FINAL CHANCE
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+            <Swords className="h-3 w-3" />
+            {slot.doubleOrNothing ? '2× REDEMPTION RISK' : 'REDEMPTION RETRY'}
           </span>
         )}
       </div>
@@ -119,6 +127,18 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
         </p>
       </div>
 
+      {redemptionStats && redemptionStats.attempts > 0 && (
+        <div className="mt-2 flex items-center justify-between rounded-full bg-amber-500/10 px-3 py-1 text-[10.5px] font-semibold text-amber-800 dark:text-amber-200">
+          <span className="inline-flex items-center gap-1">
+            <Swords className="h-3 w-3" />
+            Redemption Record
+          </span>
+          <span className="tabular-nums">
+            Won {redemptionStats.wins} of {redemptionStats.attempts} redemption attempts
+          </span>
+        </div>
+      )}
+
       {step === 'ask' && (
         <div className="mt-4 space-y-2.5">
           {/* Option 1: Completed */}
@@ -132,7 +152,7 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
           >
             <span className="inline-flex items-center gap-2">
               <CheckCircle2 className="h-4.5 w-4.5" />
-              <span>Yes, Finished</span>
+              <span>{isRescue ? 'Won Redemption!' : 'Yes, Finished'}</span>
             </span>
             <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold">
               <Trophy className="h-3 w-3" />+{winXp} XP · +{winCry}💎
@@ -174,12 +194,12 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
           >
             <span className="inline-flex items-center gap-2">
               <XCircle className="h-4 w-4" />
-              <span>No, Missed It</span>
+              <span>{isRescue ? 'Lost Retry' : '⚔️ Lost Battle (Missed)'}</span>
             </span>
             <span className="tabular-nums text-xs font-bold">
               {isRescue
-                ? `${penalty.doubleBustXp} XP · Second Miss`
-                : `${penalty.firstMissXp} XP · Comeback`}
+                ? `${missRescueXp} XP · Second Miss`
+                : `${penalty.firstMissXp} XP · Retry?`}
             </span>
           </button>
 
@@ -253,27 +273,46 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
               <div>
                 <p className="text-xs font-bold text-rose-700 dark:text-rose-200">
-                  {penalty.firstMissXp} Trophy XP Penalty · Book Comeback Slot?
+                  ⚔️ Lost Battle ({penalty.firstMissXp} Trophy XP) · Launch Redemption Retry?
                 </p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-[#0B234A]/80 dark:text-sky-100/80">
-                  Schedule one Comeback Slot now (Slot Finder or Manual). Finish it to win back{' '}
-                  <strong>+{rescueReward.xp} XP</strong>. Miss it again for{' '}
-                  <strong>{penalty.doubleBustXp} XP</strong> (Second Miss).
+                  Schedule one Redemption Retry now. Finish it to earn{' '}
+                  <strong>+{rescueReward.xp + (doubleOrNothing ? 40 : 0)} XP</strong> + comeback badge.
+                  Miss it again for{' '}
+                  <strong>{penalty.doubleBustXp - (doubleOrNothing ? 100 : 0)} XP</strong>.
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* Double-or-Nothing Opt-In (#14) */}
+          <div className="ios-glass-control flex items-center justify-between gap-2 rounded-[20px] border border-amber-500/35 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <p className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300">
+                <Zap className="h-3.5 w-3.5" />
+                <span>Double-or-Nothing Rescue</span>
+              </p>
+              <p className="text-[10.5px] text-[#0B234A]/70 dark:text-sky-200/75">
+                +40 bonus XP on win · -100 XP risk on second miss
+              </p>
+            </div>
+            <LiquidSwitch
+              checked={doubleOrNothing}
+              onToggle={() => setDoubleOrNothing((v) => !v)}
+              ariaLabel="Toggle Double-or-Nothing"
+            />
           </div>
 
           <button
             type="button"
             onClick={() => {
               haptics.tap();
-              onMissedChooseRescue(current);
+              onMissedChooseRescue(current, doubleOrNothing);
             }}
             className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-blue-600 text-sm font-semibold text-white shadow-md transition-transform active:scale-[0.98] dark:bg-blue-500"
           >
             <Clock className="h-4 w-4" />
-            <span>Schedule Comeback Slot</span>
+            <span>Schedule Redemption Retry</span>
           </button>
 
           {pardonScrollCharges > 0 && onUsePardonScroll && (

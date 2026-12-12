@@ -20,6 +20,7 @@ import {
   Layers,
   ListChecks,
   Lock,
+  Play,
   PlaySquare,
   Plus,
   RotateCcw,
@@ -31,8 +32,10 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  CSSProperties,
   memo,
   PointerEvent as ReactPointerEvent,
+  ReactNode,
   TouchEvent as ReactTouchEvent,
   useEffect,
   useMemo,
@@ -134,6 +137,7 @@ import { CrystalHourglassIcon, CrystalWandIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
+import { getSessionIconGlyph } from './SeriesSessionPrimitives';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 
 interface DayViewProps {
@@ -183,6 +187,7 @@ interface DayViewProps {
   onOpenPapers?: () => void;
   onOpenAutoPlanDay?: () => void;
   onOpenBounceBack?: () => void;
+  onStartFocusSession?: (slot: TimetableSlot) => void;
 }
 
 const SUBJECT_CHECK_STYLE: Record<SubjectId, { checked: string; unchecked: string }> = {
@@ -417,6 +422,7 @@ export const DayView = memo(function DayView({
   onOpenPapers,
   onOpenAutoPlanDay,
   onOpenBounceBack,
+  onStartFocusSession,
 }: DayViewProps) {
   const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
   useEffect(() => {
@@ -459,6 +465,7 @@ export const DayView = memo(function DayView({
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
   const [inlineCheckDraft, setInlineCheckDraft] = useState<Record<string, string>>({});
   const [inspectSlotId, setInspectSlotId] = useState<string | null>(null);
+  const [completedDrawerOpen, setCompletedDrawerOpen] = useState<boolean>(false);
 
   // Quick-Add Modal State
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -1513,7 +1520,7 @@ export const DayView = memo(function DayView({
           isUnscheduled: true,
           plannedDurationMins: qaEstSlotMins,
           startTime: '18:00',
-          endTime: minutesToHHMM(Math.min(1425, 18 * 60 + qaEstSlotMins)),
+          endTime: minutesToHHMM((18 * 60 + qaEstSlotMins) % 1440),
         });
       } else if (sessionAction === 'auto' && !isSchoolQuick && onRequestSlotPicker) {
         setQuickAddOpen(false);
@@ -2492,287 +2499,471 @@ export const DayView = memo(function DayView({
                   </div>
                 ) : (
                   <>
-                    {todaySlots.map((slot, slotIdx) => {
-                      const isDone = todayCompletedIds.includes(slot.id);
-                      const isInc = todayIncompleteIds.includes(slot.id);
-                      const meta = getSlotVisualMeta(slot);
-                      const checkCls = getSlotCheckStyle(slot, isDone);
-                      const schoolSlot = isSchoolSlot(slot);
-                      const linkedTask = slot.linkedTaskId
-                        ? tasks.find((t) => t.id === slot.linkedTaskId)
-                        : undefined;
-                      const seriesDayNum = linkedTask
-                        ? slot.seriesOrder ??
-                          slot.seriesDayIndex ??
-                          Math.max(
-                            1,
-                            slots
-                              .filter((s) => s.linkedTaskId === linkedTask.id)
-                              .sort((a, b) =>
-                                (a.seriesOrder ?? a.seriesDayIndex ?? 999) -
-                                (b.seriesOrder ?? b.seriesDayIndex ?? 999),
-                              )
-                              .findIndex((s) => s.id === slot.id) + 1,
-                          )
-                        : undefined;
-                      const seriesTotalDays = linkedTask
-                        ? Math.max(1, linkedTask.plannedDays ?? 1, seriesDayNum ?? 1)
-                        : undefined;
+                    {(() => {
+                      const sortedToday = [...todaySlots].sort(
+                        (a, b) => toMinutes(a.startTime) - toMinutes(b.startTime),
+                      );
+                      const activeTodaySlots = sortedToday.filter(
+                        (s) => !todayCompletedIds.includes(s.id),
+                      );
+                      const completedTodaySlots = sortedToday.filter((s) =>
+                        todayCompletedIds.includes(s.id),
+                      );
+                      const completedMinsTotal = completedTodaySlots.reduce(
+                        (sum, s) => sum + getEffectiveDurationMinutes(s),
+                        0,
+                      );
+                      const nextQueuedCandidate =
+                        standaloneQueuedSessions[0] ??
+                        slots.find((s) => s.isUnscheduled && !s.isCompleted) ??
+                        null;
 
-                      const kindLabel = formatSessionKindLabel(slot);
-                      const slotChecks = slot.checklist ?? [];
-                      const slotChecksDone = slotChecks.filter((c) => c.done).length;
-                      const slotUnit = findSyllabusUnit(slot.unitId);
-                      const isExpanded = Boolean(expandedSlotIds[slot.id]);
-                      const inlineKey = `slot:${slot.id}`;
+                      let nowBarInserted = false;
+                      const renderNowBar = (keySuffix: string) => (
+                        <div
+                          key={`now-spine-${keySuffix}`}
+                          className="relative flex items-center gap-2 py-0.5 pl-1"
+                        >
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.95)]" />
+                          <span className="tabular-nums rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-700 dark:bg-cyan-400/20 dark:text-cyan-200">
+                            Now · {formatTime12h(minutesToHHMM(currentMinuteOfDay))}
+                          </span>
+                          <div className="h-[1.5px] flex-1 bg-gradient-to-r from-cyan-400/80 to-transparent" />
+                        </div>
+                      );
 
-                      const contentNode = (
-                        <>
-                          <p
-                            className={`truncate text-xs font-semibold text-[#07142B] dark:text-white ${
-                              isDone ? 'line-through opacity-75' : ''
-                            }`}
-                          >
-                            {slot.title}
-                          </p>
-                          <p className="truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
-                            <span className={`font-bold ${meta.text}`}>{meta.short}</span>
-                            {!schoolSlot && (
-                              <>
-                                {' · '}
-                                <span className="font-semibold text-blue-700 dark:text-cyan-300">
-                                  {kindLabel}
-                                </span>
-                              </>
-                            )}
-                            {linkedTask && seriesDayNum && seriesTotalDays
-                              ? ` · ${linkedTask.title} (S${seriesDayNum}/${seriesTotalDays})`
-                              : ''}
-                            {!linkedTask && slot.taskKind && slot.taskKind !== 'general'
-                              ? ` · ${
-                                  slot.taskKind === 'homework'
-                                    ? 'HW'
-                                    : slot.taskKind === 'unit-covering'
-                                      ? 'Unit'
-                                      : 'Missed'
-                                }`
-                              : ''}
-                            {slotUnit ? ` · ${slotUnit.code}` : ''}
-                            {' · '}
-                            {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
-                            {(() => {
-                              const iv = getSessionIntervalWindow(slot);
-                              return iv ? ` · ${formatDuration(iv.durationMins)} brk` : '';
-                            })()}
-                            {slotChecks.length > 0
-                              ? ` · ${slotChecksDone}/${slotChecks.length} checks`
-                              : ''}
-                            {isInc &&
-                              !isDone &&
-                              ` · Split (${formatDuration(todayLoggedBySlot[slot.id] ?? 0)})`}
-                          </p>
-                          {!schoolSlot && slotChecks.length > 0 && (
-                            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
-                              <div
-                                className={`liquid-bar h-full rounded-full ${meta.bar}`}
-                                style={{
-                                  width: `${Math.round((slotChecksDone / slotChecks.length) * 100)}%`,
-                                }}
+                      const renderSlotCard = (slot: TimetableSlot, slotIdx: number, isDone: boolean) => {
+                        const isInc = todayIncompleteIds.includes(slot.id);
+                        const meta = getSlotVisualMeta(slot);
+                        const checkCls = getSlotCheckStyle(slot, isDone);
+                        const schoolSlot = isSchoolSlot(slot);
+                        const kindGlyph = getSessionIconGlyph(slot, effectiveStudio);
+                        const linkedTask = slot.linkedTaskId
+                          ? tasks.find((t) => t.id === slot.linkedTaskId)
+                          : undefined;
+                        const seriesDayNum = linkedTask
+                          ? slot.seriesOrder ??
+                            slot.seriesDayIndex ??
+                            Math.max(
+                              1,
+                              slots
+                                .filter((s) => s.linkedTaskId === linkedTask.id)
+                                .sort(
+                                  (a, b) =>
+                                    (a.seriesOrder ?? a.seriesDayIndex ?? 999) -
+                                    (b.seriesOrder ?? b.seriesDayIndex ?? 999),
+                                )
+                                .findIndex((s) => s.id === slot.id) + 1,
+                            )
+                          : undefined;
+                        const seriesTotalDays = linkedTask
+                          ? Math.max(1, linkedTask.plannedDays ?? 1, seriesDayNum ?? 1)
+                          : undefined;
+
+                        const kindLabel = formatSessionKindLabel(slot);
+                        const slotChecks = slot.checklist ?? [];
+                        const slotChecksDone = slotChecks.filter((c) => c.done).length;
+                        const slotUnit = findSyllabusUnit(slot.unitId);
+                        const isExpanded = Boolean(expandedSlotIds[slot.id]);
+                        const inlineKey = `slot:${slot.id}`;
+                        const iv = getSessionIntervalWindow(slot);
+                        const spanMins = getDurationMinutes(slot.startTime, slot.endTime);
+                        const effMins = getEffectiveDurationMinutes(slot);
+
+                        const contentNode = (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="inline-block h-3 w-1 shrink-0 rounded-full"
+                                style={{ backgroundColor: slot.accentColorOverride || meta.accentHex }}
                               />
+                              <span className="shrink-0 text-xs" aria-hidden="true">
+                                {schoolSlot ? '🏫' : kindGlyph}
+                              </span>
+                              <p
+                                className={`truncate text-xs font-semibold text-[#07142B] dark:text-white ${
+                                  isDone ? 'line-through opacity-75' : ''
+                                }`}
+                              >
+                                {slot.title}
+                              </p>
+                            </div>
+                            <p className="mt-0.5 truncate text-[10.5px] text-[#0B234A]/72 dark:text-sky-100/75">
+                              <span className={`font-bold ${meta.text}`}>{meta.short}</span>
+                              {!schoolSlot && (
+                                <>
+                                  {' · '}
+                                  <span className="font-semibold text-blue-700 dark:text-cyan-300">
+                                    {kindLabel}
+                                  </span>
+                                </>
+                              )}
+                              {linkedTask && seriesDayNum && seriesTotalDays
+                                ? ` · ${linkedTask.title} (S${seriesDayNum}/${seriesTotalDays})`
+                                : ''}
+                              {!linkedTask && slot.taskKind && slot.taskKind !== 'general'
+                                ? ` · ${
+                                    slot.taskKind === 'homework'
+                                      ? 'HW'
+                                      : slot.taskKind === 'unit-covering'
+                                        ? 'Unit'
+                                        : 'Missed'
+                                  }`
+                                : ''}
+                              {slotUnit ? ` · ${slotUnit.code}` : ''}
+                              {' · '}
+                              <span className="tabular-nums">
+                                {formatTime12h(slot.startTime)} – {formatTime12h(slot.endTime)}
+                              </span>
+                              {slotChecks.length > 0
+                                ? ` · ${slotChecksDone}/${slotChecks.length} checks`
+                                : ''}
+                              {isInc &&
+                                !isDone &&
+                                ` · Split (${formatDuration(todayLoggedBySlot[slot.id] ?? 0)})`}
+                            </p>
+                            {iv && (effectiveStudio.showBreakIntervals ?? true) && (
+                              <div className="break-interval-hatch mt-1.5 flex items-center justify-between rounded-lg border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                                <span className="inline-flex items-center gap-1">
+                                  <Coffee className="h-3 w-3" />
+                                  Break {formatDuration(iv.durationMins)}
+                                </span>
+                                <span className="tabular-nums opacity-85">
+                                  Booked {formatDuration(spanMins)} · Eff {formatDuration(effMins)}
+                                </span>
+                              </div>
+                            )}
+                            {!schoolSlot && slotChecks.length > 0 && (
+                              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-blue-500/15 dark:bg-sky-300/15">
+                                <div
+                                  className={`liquid-bar h-full rounded-full ${meta.bar}`}
+                                  style={{
+                                    width: `${Math.round((slotChecksDone / slotChecks.length) * 100)}%`,
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </>
+                        );
+
+                        return (
+                          <div
+                            key={`today-slot-${slot.id}`}
+                            className={`animate-card-cascade relative overflow-hidden rounded-[22px] border px-3.5 py-2.5 transition-opacity ${
+                              getSlotGlassClass(slot)
+                            } ${slot.isRescueSlot && !isDone ? 'border-dashed border-rose-500/55' : ''} ${
+                              isDone ? 'opacity-65' : 'opacity-100'
+                            }`}
+                            style={{ '--stagger-i': slotIdx } as React.CSSProperties}
+                          >
+                            <div className="flex items-center justify-between gap-2.5">
+                              <button
+                                type="button"
+                                onClick={(e) =>
+                                  triggerCompleteToggle(todayISO, slot, isDone, e.currentTarget)
+                                }
+                                aria-label={
+                                  isDone ? `Unmark ${slot.title}` : `Complete ${slot.title}`
+                                }
+                                className={`tactile-press relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors before:absolute before:-inset-2 before:content-[''] ${checkCls}`}
+                              >
+                                {isDone && (
+                                  <Check className="animate-check-pop h-3.5 w-3.5 stroke-[3]" />
+                                )}
+                              </button>
+
+                              {!schoolSlot ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    haptics.tap();
+                                    setInspectSlotId(slot.id);
+                                  }}
+                                  className="min-w-0 flex-1 text-left"
+                                >
+                                  {contentNode}
+                                </button>
+                              ) : (
+                                <div className="min-w-0 flex-1">{contentNode}</div>
+                              )}
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {rewardPop?.id === slot.id ? (
+                                  <span className="animate-xp-float shrink-0 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                                    {rewardPop.text}
+                                  </span>
+                                ) : (
+                                  <>
+                                    {!isDone && !schoolSlot && onStartFocusSession && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          haptics.tap();
+                                          onStartFocusSession(slot);
+                                        }}
+                                        aria-label={`Focus on ${slot.title}`}
+                                        className="tactile-press inline-flex h-8 items-center gap-1 rounded-full bg-blue-600 px-2.5 text-[10.5px] font-semibold text-white shadow-sm dark:bg-cyan-400 dark:text-[#04143B]"
+                                      >
+                                        <Play className="h-2.5 w-2.5 fill-current" />
+                                        <span className="hidden sm:inline">Focus</span>
+                                      </button>
+                                    )}
+                                    {linkedTask && onOpenPlannerForTask && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenPlannerForTask(linkedTask.id)}
+                                        title={`Open ${linkedTask.title} Series`}
+                                        aria-label={`Open series ${linkedTask.title}`}
+                                        className="ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
+                                      >
+                                        <Layers className="h-3 w-3" />
+                                        <span className="hidden sm:inline">Series</span>
+                                      </button>
+                                    )}
+                                    {!schoolSlot && onUpdateSlot && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          haptics.tick();
+                                          setExpandedSlotIds((prev) => ({
+                                            ...prev,
+                                            [slot.id]: !prev[slot.id],
+                                          }));
+                                        }}
+                                        aria-label={`Toggle checkboxes for ${slot.title}`}
+                                        title="Inline Checkboxes"
+                                        className={`ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold text-[#0B234A]/80 dark:text-sky-100 ${
+                                          isExpanded ? 'ring-1 ring-blue-500/45 dark:ring-cyan-300/45' : ''
+                                        }`}
+                                      >
+                                        <ListChecks className="h-3.5 w-3.5" />
+                                        {slotChecks.length > 0 && (
+                                          <span className="tabular-nums">
+                                            {slotChecksDone}/{slotChecks.length}
+                                          </span>
+                                        )}
+                                        <ChevronDown
+                                          className={`h-3 w-3 transition-transform duration-150 ${
+                                            isExpanded ? 'rotate-180' : ''
+                                          }`}
+                                        />
+                                      </button>
+                                    )}
+                                    {!isDone ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => openPartialDialog(slot)}
+                                        aria-label={`Log partial minutes for ${slot.title}`}
+                                        title="Log partial minutes"
+                                        className="ios-glass-control tactile-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#0B234A]/75 dark:text-sky-200"
+                                      >
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                      </button>
+                                    ) : (
+                                      <span className="shrink-0 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        Done
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {!schoolSlot && isExpanded && onUpdateSlot && (
+                              <div className="animate-panel-in mt-2.5 space-y-1.5 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
+                                {slotChecks.length > 0 ? (
+                                  slotChecks.map((item) => (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => handleToggleInlineSlotCheck(slot, item.id)}
+                                      className="ios-glass-control flex min-h-[38px] w-full items-center gap-2.5 rounded-[14px] px-3 py-1.5 text-left"
+                                    >
+                                      <span
+                                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                          item.done
+                                            ? 'border-emerald-500 bg-emerald-500 text-white'
+                                            : 'border-blue-500/45 bg-white/40 dark:border-cyan-300/45 dark:bg-white/5'
+                                        }`}
+                                      >
+                                        {item.done && <Check className="animate-check-pop h-3 w-3 stroke-[3]" />}
+                                      </span>
+                                      <span
+                                        className={`flex-1 text-xs ${
+                                          item.done
+                                            ? 'line-through opacity-60'
+                                            : 'text-[#07142B] dark:text-white'
+                                        }`}
+                                      >
+                                        {item.text}
+                                      </span>
+                                    </button>
+                                  ))
+                                ) : (
+                                  <p className="px-1 text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
+                                    No checkboxes yet — add items below or tap the session to edit.
+                                  </p>
+                                )}
+
+                                <div className="flex items-center gap-1.5 pt-0.5">
+                                  <input
+                                    type="text"
+                                    value={inlineCheckDraft[inlineKey] ?? ''}
+                                    onChange={(e) =>
+                                      setInlineCheckDraft((prev) => ({
+                                        ...prev,
+                                        [inlineKey]: e.target.value,
+                                      }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleAddInlineSlotCheck(slot);
+                                      }
+                                    }}
+                                    placeholder="Add quick checkbox..."
+                                    className="ios-glass-control min-h-[36px] flex-1 rounded-full px-3 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!(inlineCheckDraft[inlineKey] ?? '').trim()}
+                                    onClick={() => handleAddInlineSlotCheck(slot)}
+                                    aria-label="Add checkbox item"
+                                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-40 dark:bg-blue-500"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                  {slotChecksDone > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleResetInlineSlotChecks(slot)}
+                                      title="Reset checks manually"
+                                      aria-label="Reset checkboxes"
+                                      className="ios-glass-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-blue-700 dark:text-cyan-300"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      };
+
+                      const timelineNodes: React.ReactNode[] = [];
+                      activeTodaySlots.forEach((slot, idx) => {
+                        const sStart = toMinutes(slot.startTime);
+                        if (!nowBarInserted && currentMinuteOfDay <= sStart) {
+                          nowBarInserted = true;
+                          timelineNodes.push(renderNowBar(`before-${slot.id}`));
+                        }
+                        if (idx > 0) {
+                          const prevSlot = activeTodaySlots[idx - 1];
+                          const prevEnd = toMinutes(prevSlot.startTime) + Math.max(15, getDurationMinutes(prevSlot.startTime, prevSlot.endTime));
+                          const gapMins = sStart - prevEnd;
+                          if (gapMins >= 30 && onRequestSlotPicker) {
+                            const gapStartStr = minutesToHHMM(prevEnd);
+                            const gapEndStr = minutesToHHMM(sStart);
+                            timelineNodes.push(
+                              <div
+                                key={`gap-${prevSlot.id}-${slot.id}`}
+                                className="flex items-center justify-between gap-2 rounded-[16px] border border-dashed border-blue-500/30 bg-blue-500/5 px-3 py-1.5 text-[11px] dark:border-cyan-400/25 dark:bg-cyan-400/5"
+                              >
+                                <span className="tabular-nums font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                                  Open gap · {formatTime12h(gapStartStr)}–{formatTime12h(gapEndStr)} ({formatDuration(gapMins)})
+                                </span>
+                                {nextQueuedCandidate && onScheduleStandaloneSlot ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptics.tap();
+                                      onRequestSlotPicker(
+                                        {
+                                          title: nextQueuedCandidate.title,
+                                          subject: nextQueuedCandidate.subject,
+                                          durationMins: Math.min(gapMins, nextQueuedCandidate.plannedDurationMins || 60),
+                                          deadlineISO: nextQueuedCandidate.deadlineISO,
+                                          importance: nextQueuedCandidate.importance,
+                                          autoBlockDefault: nextQueuedCandidate.autoBlock,
+                                          prefillDateISO: todayISO,
+                                          prefillStartTime: gapStartStr,
+                                          prefillEndTime: gapEndStr,
+                                          initialMode: 'manual',
+                                        },
+                                        (sug) => onScheduleStandaloneSlot(nextQueuedCandidate, sug),
+                                      );
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-600/15 px-2.5 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-600/25 dark:bg-cyan-400/18 dark:text-cyan-200"
+                                  >
+                                    ＋ Schedule from queue
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptics.tap();
+                                      setQaStart(gapStartStr);
+                                      setQaEnd(gapEndStr);
+                                      setQuickKind('session');
+                                      setQuickAddOpen(true);
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-600/15 px-2.5 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-600/25 dark:bg-cyan-400/18 dark:text-cyan-200"
+                                  >
+                                    ＋ Fill gap
+                                  </button>
+                                )}
+                              </div>,
+                            );
+                          }
+                        }
+                        timelineNodes.push(renderSlotCard(slot, idx, false));
+                      });
+
+                      if (!nowBarInserted && activeTodaySlots.length > 0) {
+                        timelineNodes.push(renderNowBar('end'));
+                      }
+
+                      return (
+                        <>
+                          {activeTodaySlots.length > 0 && (
+                            <div className="relative space-y-2 pl-3 before:absolute before:bottom-3 before:left-1 before:top-3 before:w-[2px] before:rounded-full before:bg-gradient-to-b before:from-blue-500/45 before:via-cyan-400/40 before:to-transparent">
+                              {timelineNodes}
+                            </div>
+                          )}
+
+                          {completedTodaySlots.length > 0 && (
+                            <div className="pt-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptics.tick();
+                                  setCompletedDrawerOpen((v) => !v);
+                                }}
+                                className="ios-glass-control flex min-h-[36px] w-full items-center justify-between rounded-full px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>
+                                    {completedTodaySlots.length} done · {formatDuration(completedMinsTotal)}
+                                  </span>
+                                </span>
+                                <ChevronDown
+                                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                                    completedDrawerOpen ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+                              {completedDrawerOpen && (
+                                <div className="mt-2 space-y-2">
+                                  {completedTodaySlots.map((slot, cIdx) => renderSlotCard(slot, cIdx, true))}
+                                </div>
+                              )}
                             </div>
                           )}
                         </>
                       );
-
-                      return (
-                        <div
-                          key={`today-slot-${slot.id}`}
-                          className={`animate-card-cascade relative overflow-hidden rounded-[22px] border px-3.5 py-2.5 transition-opacity ${
-                            getSlotGlassClass(slot)
-                          } ${isDone ? 'opacity-65' : 'opacity-100'}`}
-                          style={{ '--stagger-i': slotIdx } as React.CSSProperties}
-                        >
-                          <div className="flex items-center justify-between gap-2.5">
-                            <button
-                              type="button"
-                              onClick={(e) =>
-                                triggerCompleteToggle(todayISO, slot, isDone, e.currentTarget)
-                              }
-                              aria-label={
-                                isDone ? `Unmark ${slot.title}` : `Complete ${slot.title}`
-                              }
-                              className={`tactile-press relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors before:absolute before:-inset-2 before:content-[''] ${checkCls}`}
-                            >
-                              {isDone && (
-                                <Check className="animate-check-pop h-3.5 w-3.5 stroke-[3]" />
-                              )}
-                            </button>
-
-                            {!schoolSlot ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  haptics.tap();
-                                  setInspectSlotId(slot.id);
-                                }}
-                                className="min-w-0 flex-1 text-left"
-                              >
-                                {contentNode}
-                              </button>
-                            ) : (
-                              <div className="min-w-0 flex-1">{contentNode}</div>
-                            )}
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {rewardPop?.id === slot.id ? (
-                                <span className="animate-xp-float shrink-0 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                                  {rewardPop.text}
-                                </span>
-                              ) : (
-                                <>
-                                  {linkedTask && onOpenPlannerForTask && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenPlannerForTask(linkedTask.id)}
-                                      title={`Open ${linkedTask.title} Series`}
-                                      aria-label={`Open series ${linkedTask.title}`}
-                                      className="ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold text-blue-700 dark:text-cyan-300"
-                                    >
-                                      <Layers className="h-3 w-3" />
-                                      <span className="hidden sm:inline">Series</span>
-                                    </button>
-                                  )}
-                                  {!schoolSlot && onUpdateSlot && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        haptics.tick();
-                                        setExpandedSlotIds((prev) => ({
-                                          ...prev,
-                                          [slot.id]: !prev[slot.id],
-                                        }));
-                                      }}
-                                      aria-label={`Toggle checkboxes for ${slot.title}`}
-                                      title="Inline Checkboxes"
-                                      className={`ios-glass-control tactile-press inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-semibold text-[#0B234A]/80 dark:text-sky-100 ${
-                                        isExpanded ? 'ring-1 ring-blue-500/45 dark:ring-cyan-300/45' : ''
-                                      }`}
-                                    >
-                                      <ListChecks className="h-3.5 w-3.5" />
-                                      {slotChecks.length > 0 && (
-                                        <span className="tabular-nums">
-                                          {slotChecksDone}/{slotChecks.length}
-                                        </span>
-                                      )}
-                                      <ChevronDown
-                                        className={`h-3 w-3 transition-transform duration-150 ${
-                                          isExpanded ? 'rotate-180' : ''
-                                        }`}
-                                      />
-                                    </button>
-                                  )}
-                                  {!isDone ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openPartialDialog(slot)}
-                                      aria-label={`Log partial minutes for ${slot.title}`}
-                                      title="Log partial minutes"
-                                      className="ios-glass-control tactile-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#0B234A]/75 dark:text-sky-200"
-                                    >
-                                      <RotateCcw className="h-3.5 w-3.5" />
-                                    </button>
-                                  ) : (
-                                    <span className="shrink-0 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
-                                      Done
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Universal Inline Accordion Checklist for All Non-School Sessions */}
-                          {!schoolSlot && isExpanded && onUpdateSlot && (
-                            <div className="animate-panel-in mt-2.5 space-y-1.5 border-t border-white/30 pt-2.5 dark:border-sky-300/15">
-                              {slotChecks.length > 0 ? (
-                                slotChecks.map((item) => (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    onClick={() => handleToggleInlineSlotCheck(slot, item.id)}
-                                    className="ios-glass-control flex min-h-[38px] w-full items-center gap-2.5 rounded-[14px] px-3 py-1.5 text-left"
-                                  >
-                                    <span
-                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                                        item.done
-                                          ? 'border-emerald-500 bg-emerald-500 text-white'
-                                          : 'border-blue-500/45 bg-white/40 dark:border-cyan-300/45 dark:bg-white/5'
-                                      }`}
-                                    >
-                                      {item.done && <Check className="animate-check-pop h-3 w-3 stroke-[3]" />}
-                                    </span>
-                                    <span
-                                      className={`flex-1 text-xs ${
-                                        item.done
-                                          ? 'line-through opacity-60'
-                                          : 'text-[#07142B] dark:text-white'
-                                      }`}
-                                    >
-                                      {item.text}
-                                    </span>
-                                  </button>
-                                ))
-                              ) : (
-                                <p className="px-1 text-[11px] text-[#0B234A]/65 dark:text-sky-200/70">
-                                  No checkboxes yet — add items below or tap the session to edit.
-                                </p>
-                              )}
-
-                              <div className="flex items-center gap-1.5 pt-0.5">
-                                <input
-                                  type="text"
-                                  value={inlineCheckDraft[inlineKey] ?? ''}
-                                  onChange={(e) =>
-                                    setInlineCheckDraft((prev) => ({
-                                      ...prev,
-                                      [inlineKey]: e.target.value,
-                                    }))
-                                  }
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      handleAddInlineSlotCheck(slot);
-                                    }
-                                  }}
-                                  placeholder="Add quick checkbox..."
-                                  className="ios-glass-control min-h-[36px] flex-1 rounded-full px-3 text-xs placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={!(inlineCheckDraft[inlineKey] ?? '').trim()}
-                                  onClick={() => handleAddInlineSlotCheck(slot)}
-                                  aria-label="Add checkbox item"
-                                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-40 dark:bg-blue-500"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                </button>
-                                {slotChecksDone > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResetInlineSlotChecks(slot)}
-                                    title="Reset checks manually"
-                                    aria-label="Reset checkboxes"
-                                    className="ios-glass-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-blue-700 dark:text-cyan-300"
-                                  >
-                                    <RotateCcw className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                    })()}
 
                     {/* Queued Standalone Sessions (Unscheduled Pool) */}
                     {standaloneQueuedSessions.length > 0 && (
@@ -3863,7 +4054,7 @@ export const DayView = memo(function DayView({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <div className="ios-glass-control grid grid-cols-2 gap-1 rounded-full p-1">
+                  <div className="ios-glass-control grid grid-cols-3 gap-1 rounded-[18px] p-1">
                     {SELF_STUDY_SESSION_KINDS.map((kind) => {
                       const active = qaSessionKind === kind;
                       return (
@@ -3968,7 +4159,7 @@ export const DayView = memo(function DayView({
                         onClick={() => {
                           haptics.tick();
                           setQaEstSlotMins(m);
-                          setQaEnd(minutesToHHMM(Math.min(1425, toMinutes(qaStart) + m)));
+                          setQaEnd(minutesToHHMM((toMinutes(qaStart) + m) % 1440));
                         }}
                         className={`tabular-nums min-h-[30px] rounded-full px-3 text-[11px] font-semibold ${
                           qaEstSlotMins === m
@@ -3979,6 +4170,40 @@ export const DayView = memo(function DayView({
                         {formatDuration(m)}
                       </button>
                     ))}
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                      Custom:
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={Math.floor(qaEstSlotMins / 60)}
+                      onChange={(e) => {
+                        const h = Math.max(0, Math.min(23, Number(e.target.value) || 0));
+                        const total = Math.max(15, h * 60 + (qaEstSlotMins % 60));
+                        setQaEstSlotMins(total);
+                        setQaEnd(minutesToHHMM((toMinutes(qaStart) + total) % 1440));
+                      }}
+                      className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2.5 text-center text-xs font-bold focus:outline-none"
+                    />
+                    <span className="text-[11px] opacity-70">h</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={55}
+                      step={5}
+                      value={qaEstSlotMins % 60}
+                      onChange={(e) => {
+                        const m = Math.max(0, Math.min(59, Number(e.target.value) || 0));
+                        const total = Math.max(15, Math.floor(qaEstSlotMins / 60) * 60 + m);
+                        setQaEstSlotMins(total);
+                        setQaEnd(minutesToHHMM((toMinutes(qaStart) + total) % 1440));
+                      }}
+                      className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2.5 text-center text-xs font-bold focus:outline-none"
+                    />
+                    <span className="text-[11px] opacity-70">m</span>
                   </div>
                 </div>
               )}
@@ -4560,6 +4785,7 @@ export const DayView = memo(function DayView({
             }
             onConvertToSeries={onConvertSlotToSeries}
             onOpenTimetable={onGoToTimetable}
+            onStartFocusSession={onStartFocusSession}
           />
         );
       })()}

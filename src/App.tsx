@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { ArrowLeft, Bell, Check, Sparkles, TrendingDown, TrendingUp, Undo2, X } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -12,7 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 import { BottomNav } from './components/BottomNav';
 import { DayView } from './components/DayView';
-import { useBodyScrollLock } from './components/FluidControls';
+import { CrystalSheet, useBodyScrollLock } from './components/FluidControls';
 import { LeagueCrest } from './components/LeagueCrest';
 import { LiquidRefractionDefs } from './components/LiquidRefractionDefs';
 import type { BounceBackApplyPayload } from './components/BounceBackSheet';
@@ -34,6 +34,9 @@ const BounceBackSheet = lazy(() =>
 );
 const FocusRushSheet = lazy(() =>
   import('./components/FocusRushSheet').then((m) => ({ default: m.FocusRushSheet })),
+);
+const LiveFocusSessionModal = lazy(() =>
+  import('./components/LiveFocusSessionModal').then((m) => ({ default: m.LiveFocusSessionModal })),
 );
 const MissedView = lazy(() =>
   import('./components/MissedView').then((m) => ({ default: m.MissedView })),
@@ -96,6 +99,7 @@ import {
   ProgressLogEntry,
   RevisionStage,
   RingSkinId,
+  SeriesTemplate,
   SlotCheckInEntry,
   SlotSuggestion,
   StudyChecklistItem,
@@ -103,6 +107,7 @@ import {
   SubjectId,
   TabId,
   TimetableSlot,
+  UndoEntry,
   VaultArtifactId,
 } from './types';
 import { AutoPlanDraftBlock } from './utils/autoPlanDay';
@@ -156,7 +161,11 @@ import {
   resolveFridayModeForWeek,
   SuggestedWeeklyTaskPlan,
   suggestSlotsForTask,
+  suggestWeekRebalancePlan,
+  WeekRebalanceProposalItem,
 } from './utils/schedulerEngine';
+import { evaluateSeriesMomentum, isSessionDoneForSeries } from './utils/seriesAnalytics';
+import { createUndoEntry, popUndoEntry, pushUndoEntry } from './utils/undoStore';
 import {
   applyVaultBundle,
   CANONICAL_FRIDAY_ANCHOR,
@@ -171,6 +180,7 @@ import {
   loadMissedLessons,
   loadPapers,
   loadProgressionState,
+  loadSeriesTemplates,
   loadSlots,
   loadStudioConfig,
   loadTasks,
@@ -188,6 +198,7 @@ import {
   saveMissedLessons,
   savePapers,
   saveProgressionState,
+  saveSeriesTemplates,
   saveSlots,
   saveStudioConfig,
   saveTasks,
@@ -196,7 +207,7 @@ import {
   saveVaultToIndexedDB,
   ThisWeekBackupBundle,
 } from './utils/storage';
-import { formatDuration, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './utils/timeUtils';
+import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './utils/timeUtils';
 import {
   computeDailyGrindDuel,
   computeDatePureMinutes,
@@ -286,6 +297,14 @@ export default function App() {
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [reviseLoopClassSlot, setReviseLoopClassSlot] = useState<TimetableSlot | null>(null);
   const [dismissedCheckInKeys, setDismissedCheckInKeys] = useState<Set<string>>(() => new Set());
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [undoToastLabel, setUndoToastLabel] = useState<string | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const [userTemplates, setUserTemplates] = useState<SeriesTemplate[]>(() => loadSeriesTemplates());
+  const [liveFocusSlotId, setLiveFocusSlotId] = useState<string | null>(null);
+  const [rebalanceProposals, setRebalanceProposals] = useState<WeekRebalanceProposalItem[] | null>(
+    null,
+  );
   const [slotPickerState, setSlotPickerState] = useState<{
     payload: SmartSlotPickerPayload;
     onConfirm: (sug: SlotSuggestion) => void;
@@ -590,9 +609,9 @@ export default function App() {
     if (gridEl) {
       const maxScroll = Math.max(0, gridEl.scrollWidth - gridEl.clientWidth);
       gridStartLeft = gridEl.scrollLeft;
-      if (maxScroll > 4) {
-        canSwipeRightFromEdge = gridStartLeft <= 4;
-        canSwipeLeftFromEdge = gridStartLeft >= maxScroll - 4;
+      if (maxScroll > 6) {
+        canSwipeRightFromEdge = gridStartLeft <= 28;
+        canSwipeLeftFromEdge = gridStartLeft >= maxScroll - 28;
       }
     }
     swipeStartRef.current = {
@@ -617,9 +636,9 @@ export default function App() {
     const dy = e.touches[0].clientY - st.y;
 
     if (!st.lockedAxis) {
-      if (Math.abs(dx) > 22 && Math.abs(dx) > Math.abs(dy) * 1.65) {
+      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.3) {
         if (st.gridEl) {
-          const gridScrolled = Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 3;
+          const gridScrolled = Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 10;
           const allowedBoundary =
             (dx > 0 && st.canSwipeRightFromEdge) ||
             (dx < 0 && st.canSwipeLeftFromEdge);
@@ -636,7 +655,7 @@ export default function App() {
           }
           mainRef.current.style.transition = 'none';
         }
-      } else if (Math.abs(dy) > 12) {
+      } else if (Math.abs(dy) > 14) {
         st.lockedAxis = 'y';
         return;
       } else {
@@ -645,7 +664,7 @@ export default function App() {
     }
 
     if (st.lockedAxis === 'x' && mainRef.current) {
-      if (st.gridEl && Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 4) {
+      if (st.gridEl && Math.abs(st.gridEl.scrollLeft - st.gridStartLeft) > 12) {
         swipeStartRef.current = null;
         resetMainTransform();
         return;
@@ -673,7 +692,7 @@ export default function App() {
       resetMainTransform();
     }
 
-    if (wasHorizontal && Math.abs(dx) > 64) {
+    if (wasHorizontal && Math.abs(dx) > 52) {
       const currIdx = TAB_ORDER.indexOf(activeTab);
       if (dx < 0 && currIdx < TAB_ORDER.length - 1) {
         haptics.tick();
@@ -699,6 +718,7 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', isDark);
+    document.body?.classList.toggle('dark', isDark);
     root.style.colorScheme = isDark ? 'dark' : 'light';
     saveThemeDark(isDark);
   }, [isDark]);
@@ -794,6 +814,50 @@ export default function App() {
   useEffect(() => {
     saveDailyLogs(dailyLogs);
   }, [dailyLogs]);
+
+  useEffect(() => {
+    saveSeriesTemplates(userTemplates);
+  }, [userTemplates]);
+
+  const pushUndo = useCallback((label: string) => {
+    const entry = createUndoEntry(label, {
+      slots: slotsRef.current,
+      tasks: tasksRef.current,
+      missedItems: missedItemsRef.current,
+      unitCoveredMap: unitCoveredMapRef.current,
+    });
+    setUndoStack((prev) => pushUndoEntry(prev, entry));
+    setUndoToastLabel(label);
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToastLabel(null);
+    }, 5500);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const { entry, remaining } = popUndoEntry(undoStack);
+    if (!entry) return;
+    setUndoStack(remaining);
+    setSlots(entry.slots);
+    setTasks(entry.tasks);
+    setMissedItems(entry.missedItems);
+    setUnitCoveredMap(entry.unitCoveredMap);
+    setUndoToastLabel(null);
+    haptics.tick();
+    showLeagueBanner(`Undid: ${entry.label}`, 'win');
+  }, [showLeagueBanner, undoStack]);
+
+  const handleSaveUserTemplate = useCallback(
+    (tpl: SeriesTemplate) => {
+      setUserTemplates((prev) => [tpl, ...prev.filter((x) => x.id !== tpl.id)]);
+      showLeagueBanner(`Saved Template: ${tpl.name}`, 'win');
+    },
+    [showLeagueBanner],
+  );
+
+  const handleDeleteUserTemplate = useCallback((templateId: string) => {
+    setUserTemplates((prev) => prev.filter((t) => t.id !== templateId));
+  }, []);
 
   const applyBundleToReactState = useCallback(
     (bundle: ThisWeekBackupBundle): RecalculationSummary | null => {
@@ -1082,6 +1146,115 @@ export default function App() {
     });
   }, [vaultBootReady, liveTodayISO, slots, dailyLogs, papers, fridayAnchor, fridayOverrides]);
 
+  // Recurring Series Auto-Cloner (weekly / biweekly / week-a / week-b)
+  const recurringCheckedDateRef = useRef<string>('');
+  useEffect(() => {
+    if (!vaultBootReady || recurringCheckedDateRef.current === liveTodayISO) return;
+    recurringCheckedDateRef.current = liveTodayISO;
+
+    const candidates = tasksRef.current.filter(
+      (t) =>
+        t.recurrencePattern &&
+        t.recurrencePattern !== 'none' &&
+        t.lastClonedISO !== liveTodayISO,
+    );
+    if (candidates.length === 0) return;
+
+    const newTasks: StudyTask[] = [];
+    const newSlots: TimetableSlot[] = [];
+    const updatedSourceIds = new Set<string>();
+    const stamp = Date.now();
+
+    for (const src of candidates) {
+      const rootId = src.parentSeriesId ?? src.id;
+      const stepDays =
+        src.recurrencePattern === 'biweekly' ||
+        src.recurrencePattern === 'week-a' ||
+        src.recurrencePattern === 'week-b'
+          ? 14
+          : 7;
+      const baseAnchorISO = src.deadlineISO ?? addDaysISO(src.createdAtISO, stepDays);
+      if (liveTodayISO < baseAnchorISO) continue;
+
+      const family = tasksRef.current.filter((t) => t.id === rootId || t.parentSeriesId === rootId);
+      const maxOcc = Math.max(1, ...family.map((f) => f.occurrenceIndex ?? 1));
+      if ((src.occurrenceIndex ?? 1) < maxOcc) continue;
+      const nextOcc = maxOcc + 1;
+      const alreadyExists = family.some((f) => f.occurrenceIndex === nextOcc);
+      if (alreadyExists) continue;
+
+      const childId = `${rootId}-occ${nextOcc}-${stamp}`;
+      const nextDeadlineISO = addDaysISO(baseAnchorISO, stepDays);
+      const sourceSessions = slotsRef.current
+        .filter((s) => s.linkedTaskId === src.id)
+        .sort(
+          (a, b) =>
+            (a.seriesOrder ?? a.seriesDayIndex ?? 999) -
+            (b.seriesOrder ?? b.seriesDayIndex ?? 999),
+        );
+
+      const idMap = new Map<string, string>();
+      sourceSessions.forEach((ss, idx) => {
+        idMap.set(ss.id, `session-${childId}-${idx + 1}`);
+      });
+
+      const clonedSessions: TimetableSlot[] = sourceSessions.map((ss, idx) => ({
+        ...ss,
+        id: idMap.get(ss.id) ?? `session-${childId}-${idx + 1}`,
+        linkedTaskId: childId,
+        isUnscheduled: true,
+        isCompleted: false,
+        specificDateISO: undefined,
+        deadlineISO: nextDeadlineISO,
+        dependsOn: ss.dependsOn?.map((depId) => idMap.get(depId) ?? depId).filter(Boolean),
+        checklist: ss.checklist?.map((c, cIdx) => ({
+          ...c,
+          id: `chk-${childId}-${idx}-${cIdx}`,
+          done: false,
+        })),
+      }));
+
+      const cleanBaseTitle = src.title.replace(/\s+#\d+$/, '');
+      const childTask: StudyTask = {
+        ...src,
+        id: childId,
+        title: `${cleanBaseTitle} #${nextOcc}`,
+        parentSeriesId: rootId,
+        occurrenceIndex: nextOcc,
+        deadlineISO: nextDeadlineISO,
+        status: 'active',
+        createdAtISO: liveTodayISO,
+        lastClonedISO: undefined,
+        seriesStreakCount: 0,
+        postMortemHandled: false,
+        checklist: (src.checklist ?? []).map((c, idx) => ({
+          ...c,
+          id: `chk-b-${childId}-${idx}`,
+          done: false,
+        })),
+      };
+
+      updatedSourceIds.add(src.id);
+      newTasks.push(childTask);
+      newSlots.push(...clonedSessions);
+    }
+
+    if (newTasks.length > 0) {
+      setTasks((prev) => [
+        ...prev.map((t) => (updatedSourceIds.has(t.id) ? { ...t, lastClonedISO: liveTodayISO } : t)),
+        ...newTasks,
+      ]);
+      if (newSlots.length > 0) {
+        setSlots((prev) => [...prev, ...newSlots]);
+      }
+      showLeagueBanner(
+        `Cloned ${newTasks.length} Recurring Series`,
+        'win',
+        newTasks.map((t) => t.title).slice(0, 2).join(' · '),
+      );
+    }
+  }, [liveTodayISO, showLeagueBanner, vaultBootReady]);
+
   // Auto-mirror full user vault (slots, tasks, papers, progression, studio)
   useEffect(() => {
     if (!vaultBootReady) return;
@@ -1354,10 +1527,11 @@ export default function App() {
               return prev;
             }
 
+            const doubleBonusXp = isRescue && completedSlot.doubleOrNothing ? 40 : 0;
             const xpToAdd =
-              existingCheckIn?.outcome === 'split'
+              (existingCheckIn?.outcome === 'split'
                 ? Math.max(5, fullXp - existingCheckIn.xpDelta)
-                : fullXp;
+                : fullXp) + doubleBonusXp;
             const prevPartialCry =
               existingCheckIn?.outcome === 'split'
                 ? crystalsFromXp(existingCheckIn.xpDelta)
@@ -1368,7 +1542,9 @@ export default function App() {
                 : fullCry;
 
             const label = isRescue
-              ? `Rescue Comeback: ${completedSlot.title}`
+              ? completedSlot.doubleOrNothing
+                ? `2× Rescue Victory: ${completedSlot.title}`
+                : `Rescue Comeback: ${completedSlot.title}`
               : existingCheckIn?.outcome === 'split'
                 ? `Finished Split: ${completedSlot.title}`
                 : `Done: ${completedSlot.title}`;
@@ -1407,6 +1583,7 @@ export default function App() {
 
             return {
               ...res.next,
+              redemptionWins: isRescue ? (res.next.redemptionWins ?? 0) + 1 : res.next.redemptionWins,
               checkIns: { ...res.next.checkIns, [checkInKey]: checkInRecord },
               rewardedEntities: {
                 ...(res.next.rewardedEntities ?? entities),
@@ -1434,6 +1611,30 @@ export default function App() {
               const linkedTaskSlots = slotsRef.current.filter(
                 (s) => s.linkedTaskId === linkedTask.id,
               );
+              const doneAfter = linkedTaskSlots.filter((s) =>
+                completedIdsAcrossLogs.has(s.id),
+              ).length;
+              const prevPct =
+                linkedTaskSlots.length > 0
+                  ? Math.round(((doneAfter - 1) / linkedTaskSlots.length) * 100)
+                  : 0;
+              const nextPct =
+                linkedTaskSlots.length > 0
+                  ? Math.round((doneAfter / linkedTaskSlots.length) * 100)
+                  : 0;
+              const crossedMilestone = [25, 50, 75, 100].find(
+                (m) => prevPct < m && nextPct >= m,
+              );
+              if (crossedMilestone && linkedTaskSlots.length >= 2) {
+                showLeagueBanner(
+                  `${crossedMilestone}% Series Milestone · ${linkedTask.title}`,
+                  'promo',
+                  crossedMilestone === 100
+                    ? 'Every session conquered — Series Boss defeated!'
+                    : `${doneAfter}/${linkedTaskSlots.length} sessions locked in`,
+                );
+              }
+
               const allTaskSlotsDone =
                 linkedTaskSlots.length > 0 &&
                 linkedTaskSlots.every((s) => completedIdsAcrossLogs.has(s.id));
@@ -1593,7 +1794,7 @@ export default function App() {
         }
       }
     },
-    [recalcDayLog, syncEntityReward],
+    [recalcDayLog, showLeagueBanner, syncEntityReward],
   );
 
   const handleMarkSlotIncomplete = useCallback(
@@ -2910,7 +3111,7 @@ export default function App() {
       const sugs = suggestSlotsForTask({
         slots: workingSlots,
         subject: item.subject,
-        durationMins: Math.min(90, Math.max(45, item.estimatedMins)),
+        durationMins: Math.max(30, item.estimatedMins),
         timePreference: 'any',
         autoBlockDefault: item.autoBlockDefault,
         fridayWeekMode,
@@ -3219,13 +3420,12 @@ export default function App() {
   );
 
   const handleCheckInMissedRescue = useCallback(
-    (item: PendingCheckInItem) => {
+    (item: PendingCheckInItem, doubleOrNothing = false) => {
       const dur = getEffectiveDurationMinutes(item.slot);
       const pen = computeSlotPenalty(item.slot, missedItemsRef.current);
-      const rescueWin = computeSlotReward(
-        { ...item.slot, isRescueSlot: true },
-        missedItemsRef.current,
-      ).xp;
+      const rescueWin =
+        computeSlotReward({ ...item.slot, isRescueSlot: true }, missedItemsRef.current).xp +
+        (doubleOrNothing ? 40 : 0);
       const rescueRecord: SlotCheckInEntry = {
         key: item.key,
         dateISO: item.dateISO,
@@ -3236,6 +3436,7 @@ export default function App() {
       };
       setProgression((prev) => ({
         ...prev,
+        redemptionAttempts: (prev.redemptionAttempts ?? 0) + 1,
         checkIns: { ...prev.checkIns, [item.key]: rescueRecord },
       }));
       awardProgress(pen.firstMissXp, 0, `Missed: ${item.slot.title}`, 'penalty');
@@ -3244,10 +3445,14 @@ export default function App() {
         payload: {
           title: `Rescue: ${item.slot.title}`,
           subject: item.slot.subject,
-          durationMins: Math.min(240, Math.max(30, dur)),
+          durationMins: Math.max(30, dur),
           autoBlockDefault: item.slot.autoBlock,
-          badgeLabel: `1-Time Rescue Slot · Final Chance (+${rescueWin} XP Comeback)`,
-          subtitleNote: 'Final Rescue chance — do not miss',
+          badgeLabel: doubleOrNothing
+            ? `2× Risk Rescue · +${rescueWin} XP / -100 XP`
+            : `1-Time Rescue Slot · Final Chance (+${rescueWin} XP Comeback)`,
+          subtitleNote: doubleOrNothing
+            ? 'Double-or-Nothing wager active (+40 bonus / -100 bust)'
+            : 'Final Rescue chance — do not miss',
         },
         onConfirm: (sug) => {
           const targetDate = sug.dateISO ?? resolveDateISOForSlotDay(sug.day);
@@ -3259,10 +3464,11 @@ export default function App() {
             startTime: sug.startTime,
             endTime: sug.endTime,
             category: 'self-study',
+            sessionKind: item.slot.sessionKind ?? 'study',
             subject: item.slot.subject,
             unitId: item.slot.unitId,
             title: `${item.slot.title}`,
-            subtitle: `1× Rescue · ${sug.reason}`,
+            subtitle: doubleOrNothing ? `2× Rescue · ${sug.reason}` : `1× Rescue · ${sug.reason}`,
             autoBlock: sug.autoBlock,
             mode: 'online',
             travelBeforeMins: 0,
@@ -3271,6 +3477,7 @@ export default function App() {
             linkedMissedId: item.slot.linkedMissedId,
             isRescueSlot: true,
             rescueSourceKey: item.key,
+            doubleOrNothing,
           };
           setSlots((prev) => [...prev, rescueSlot]);
           setProgression((prev) => {
@@ -3285,7 +3492,11 @@ export default function App() {
             };
           });
           setSlotPickerState(null);
-          showLeagueBanner('1-Time Rescue Slot Booked!', 'win', `Complete it to win +${rescueWin} XP Comeback`);
+          showLeagueBanner(
+            doubleOrNothing ? '2× Risk Rescue Armed!' : '1-Time Rescue Slot Booked!',
+            'win',
+            `Complete it to win +${rescueWin} XP Comeback`,
+          );
         },
       });
     },
@@ -3315,12 +3526,13 @@ export default function App() {
   const handleCheckInDoubleBustLock = useCallback(
     (item: PendingCheckInItem) => {
       const pen = computeSlotPenalty(item.slot, missedItemsRef.current);
+      const bustXp = item.slot.doubleOrNothing ? -100 : pen.doubleBustXp;
       const failedRecord: SlotCheckInEntry = {
         key: item.key,
         dateISO: item.dateISO,
         slotId: item.slot.id,
         outcome: 'failed-locked',
-        xpDelta: pen.doubleBustXp,
+        xpDelta: bustXp,
         resolvedAtMs: Date.now(),
       };
       setProgression((prev) => ({
@@ -3328,9 +3540,11 @@ export default function App() {
         checkIns: { ...prev.checkIns, [item.key]: failedRecord },
       }));
       awardProgress(
-        pen.doubleBustXp,
+        bustXp,
         0,
-        `Rescue Failed (Locked): ${item.slot.title}`,
+        item.slot.doubleOrNothing
+          ? `2× Rescue Bust (-100 XP): ${item.slot.title}`
+          : `Rescue Failed (Locked): ${item.slot.title}`,
         'penalty',
       );
       setSlots((prev) =>
@@ -3617,6 +3831,348 @@ export default function App() {
       ),
     [handleMarkSlotIncomplete, resolveDateISOForSlotDay],
   );
+
+  const handleStartFocusSession = useCallback((slot: TimetableSlot) => {
+    setLiveFocusSlotId(slot.id);
+    if (slot.autoBlock) {
+      const mins = Math.max(15, getEffectiveDurationMinutes(slot) || 60);
+      handleStartManualLock(mins);
+    }
+  }, [handleStartManualLock]);
+
+  const handleLiveFocusToggleChecklistItem = useCallback(
+    (slotId: string, itemId: string) => {
+      const slot = slotsRef.current.find((s) => s.id === slotId);
+      if (!slot) return;
+      handleUpdateSlot({
+        ...slot,
+        checklist: (slot.checklist ?? []).map((c) =>
+          c.id === itemId ? { ...c, done: !c.done } : c,
+        ),
+      });
+    },
+    [handleUpdateSlot],
+  );
+
+  const handleLiveFocusCompleteSession = useCallback(
+    (slotId: string) => {
+      const slot = slotsRef.current.find((s) => s.id === slotId);
+      if (!slot) return;
+      if (!isSessionDoneForSeries(slot, dailyLogsRef.current)) {
+        handleToggleLinkedSlotComplete(slot);
+      }
+      clearExpiredManualLock();
+    },
+    [clearExpiredManualLock, handleToggleLinkedSlotComplete],
+  );
+
+  const handleRebalanceWeek = useCallback(() => {
+    const proposals = suggestWeekRebalancePlan({
+      slots: slotsRef.current,
+      fridayAnchor: fridayAnchorRef.current,
+      fridayOverrides: fridayOverridesRef.current,
+    });
+    if (proposals.length === 0) {
+      showLeagueBanner('Week is already balanced cleanly', 'win');
+      return;
+    }
+    setRebalanceProposals(proposals);
+  }, [showLeagueBanner]);
+
+  const handleApplyRebalance = useCallback(() => {
+    if (!rebalanceProposals || rebalanceProposals.length === 0) {
+      setRebalanceProposals(null);
+      return;
+    }
+    pushUndo('Rebalance week');
+    const byId = new Map(rebalanceProposals.map((p) => [p.slotId, p]));
+    setSlots((prev) =>
+      prev.map((s) => {
+        const p = byId.get(s.id);
+        if (!p) return s;
+        return {
+          ...s,
+          day: p.newDay,
+          specificDateISO: s.specificDateISO ? p.newDateISO : undefined,
+          startTime: p.newStartTime,
+          endTime: p.newEndTime,
+        };
+      }),
+    );
+    const movedCount = rebalanceProposals.length;
+    setRebalanceProposals(null);
+    haptics.success();
+    showLeagueBanner(
+      `Rebalanced ${movedCount} Session${movedCount > 1 ? 's' : ''}`,
+      'win',
+      'Tap Undo bottom pill anytime to revert',
+    );
+  }, [pushUndo, rebalanceProposals, showLeagueBanner]);
+
+  const handleConvertMissedToCoverSeries = useCallback(
+    (item: MissedLessonItem) => {
+      pushUndo(`Convert "${item.title}" to Cover Series`);
+      const baseTs = Date.now();
+      const seriesId = `series-cover-${baseTs}`;
+      const recMins = Math.max(
+        30,
+        Math.round((item.estimatedMins || 60) / (item.playbackSpeed ?? 1) / 5) * 5,
+      );
+      const revMins = 45;
+      const qMins = 45;
+
+      const s1Id = `session-${seriesId}-1`;
+      const s2Id = `session-${seriesId}-2`;
+      const s3Id = `session-${seriesId}-3`;
+
+      const sessions: TimetableSlot[] = [
+        {
+          id: s1Id,
+          day: 'Mon',
+          startTime: '18:00',
+          endTime: '19:00',
+          category: 'self-study',
+          sessionKind: item.category === 'recording' ? 'recording' : 'study',
+          subject: item.subject,
+          unitId: item.unitId,
+          title: `Watch · ${item.title}`,
+          subtitle: 'Session 1/3 · Cover Pipeline',
+          autoBlock: item.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: seriesId,
+          linkedMissedId: item.id,
+          seriesDayIndex: 1,
+          seriesOrder: 1,
+          isUnscheduled: true,
+          plannedDurationMins: recMins,
+          playbackSpeed: item.playbackSpeed ?? 1.5,
+          deadlineISO: item.deadlineISO,
+          importance: item.importance,
+        },
+        {
+          id: s2Id,
+          day: 'Tue',
+          startTime: '18:00',
+          endTime: '18:45',
+          category: 'self-study',
+          sessionKind: 'revision',
+          subject: item.subject,
+          unitId: item.unitId,
+          title: `Revise · ${item.title}`,
+          subtitle: 'Session 2/3 · Notes & Recall',
+          autoBlock: item.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: seriesId,
+          seriesDayIndex: 2,
+          seriesOrder: 2,
+          isUnscheduled: true,
+          plannedDurationMins: revMins,
+          dependsOn: [s1Id],
+          deadlineISO: item.deadlineISO,
+          importance: item.importance,
+          checklist: [
+            {
+              id: `chk-${seriesId}-r1`,
+              text: 'Condense lecture mechanisms & formulas into key notes',
+              done: false,
+            },
+            {
+              id: `chk-${seriesId}-r2`,
+              text: '10-minute closed-book blurt & weak spot check',
+              done: false,
+            },
+          ],
+        },
+        {
+          id: s3Id,
+          day: 'Wed',
+          startTime: '18:00',
+          endTime: '18:45',
+          category: 'self-study',
+          sessionKind: 'questions',
+          subject: item.subject,
+          unitId: item.unitId,
+          title: `Questions · ${item.title}`,
+          subtitle: 'Session 3/3 · Timed Practice',
+          autoBlock: item.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          linkedTaskId: seriesId,
+          seriesDayIndex: 3,
+          seriesOrder: 3,
+          isUnscheduled: true,
+          plannedDurationMins: qMins,
+          dependsOn: [s2Id],
+          deadlineISO: item.deadlineISO,
+          importance: item.importance,
+          checklist: [
+            {
+              id: `chk-${seriesId}-q1`,
+              text: 'Solve topic past paper MCQs & structured problems',
+              done: false,
+            },
+          ],
+        },
+      ];
+
+      const coverTask: StudyTask = {
+        id: seriesId,
+        title: `Cover · ${item.title}`,
+        subject: item.subject,
+        unitId: item.unitId,
+        kind: 'missed',
+        plannedDays: 3,
+        defaultSessionMins: recMins,
+        targetMinutes: recMins + revMins + qMins,
+        deadlineISO: item.deadlineISO,
+        importance: item.importance,
+        checklist: [],
+        notes:
+          item.notes ||
+          `Mixed Cover Pipeline (Recording → Revision → Past Questions) converted from Missed Work`,
+        status: 'active',
+        order: tasksRef.current.length,
+        createdAtISO: getTodayISO(),
+        autoBlockDefault: item.autoBlockDefault,
+        iconEmoji: '🧪',
+        tagline: 'Recording → Revision → Questions',
+        coverMixPreset: 'full-cover',
+      };
+
+      setTasks((prev) => [...prev, coverTask]);
+      setSlots((prev) => [...prev, ...sessions]);
+      setMissedItems((prev) =>
+        prev.map((m) => (m.id === item.id ? { ...m, status: 'covered' } : m)),
+      );
+      openPlannerTask(seriesId);
+      showLeagueBanner(
+        `Created Mixed Cover Series`,
+        'win',
+        'Includes Recording + Revision + Questions sessions',
+      );
+    },
+    [openPlannerTask, pushUndo, showLeagueBanner],
+  );
+
+  const handleCreateWrapUpRescueSeries = useCallback(
+    (task: StudyTask, unfinishedChecklist: StudyChecklistItem[]) => {
+      pushUndo(`Create Wrap-Up · ${task.title}`);
+      const baseTs = Date.now();
+      const wrapId = `series-wrapup-${baseTs}`;
+      const deadlineISO = addDaysISO(liveTodayISO, 3);
+      const copiedChecklist = unfinishedChecklist.map((c, idx) => ({
+        id: `chk-wrap-${baseTs}-${idx}`,
+        text: c.text,
+        done: false,
+      }));
+      const wrapTask: StudyTask = {
+        id: wrapId,
+        title: `Wrap-Up · ${task.title}`,
+        subject: task.subject,
+        unitId: task.unitId,
+        kind: 'task',
+        plannedDays: 1,
+        defaultSessionMins: Math.max(30, task.defaultSessionMins || 45),
+        targetMinutes: Math.max(30, task.defaultSessionMins || 45),
+        deadlineISO,
+        importance: 'high',
+        checklist: [],
+        notes: `Wrap-up rescue for ${copiedChecklist.length} remaining topic(s) from ${task.title}`,
+        status: 'active',
+        order: tasksRef.current.length,
+        createdAtISO: liveTodayISO,
+        autoBlockDefault: task.autoBlockDefault,
+        iconEmoji: '⚔️',
+        tagline: 'Finish remaining backlog items',
+      };
+      const wrapSession: TimetableSlot = {
+        id: `session-${wrapId}-1`,
+        day: getDayOfWeek(parseISODateLocal(deadlineISO)),
+        startTime: '18:00',
+        endTime: '18:45',
+        category: 'self-study',
+        sessionKind: 'revision',
+        subject: task.subject,
+        unitId: task.unitId,
+        title: `Finish Remaining · ${task.title}`,
+        subtitle: 'Session 1/1 · Wrap-Up Rescue',
+        autoBlock: task.autoBlockDefault,
+        mode: 'online',
+        travelBeforeMins: 0,
+        travelAfterMins: 0,
+        linkedTaskId: wrapId,
+        seriesDayIndex: 1,
+        seriesOrder: 1,
+        isUnscheduled: true,
+        plannedDurationMins: Math.max(30, task.defaultSessionMins || 45),
+        isRescueSlot: true,
+        deadlineISO,
+        checklist: copiedChecklist,
+      };
+      setTasks((prev) => [...prev, wrapTask]);
+      setSlots((prev) => [...prev, wrapSession]);
+      openPlannerTask(wrapId);
+      showLeagueBanner('Wrap-Up Rescue Series Created', 'win', `${copiedChecklist.length} items moved cleanly`);
+    },
+    [liveTodayISO, openPlannerTask, pushUndo, showLeagueBanner],
+  );
+
+  const liveFocusSession = useMemo(
+    () => (liveFocusSlotId ? slots.find((s) => s.id === liveFocusSlotId) ?? null : null),
+    [liveFocusSlotId, slots],
+  );
+
+  const liveFocusSeriesTask = useMemo(
+    () =>
+      liveFocusSession?.linkedTaskId
+        ? tasks.find((t) => t.id === liveFocusSession.linkedTaskId) ?? null
+        : null,
+    [liveFocusSession, tasks],
+  );
+
+  const liveFocusMeta = useMemo(() => {
+    if (!liveFocusSession?.linkedTaskId || !liveFocusSeriesTask) {
+      return { nextQueued: null as TimetableSlot | null, streak: 0 };
+    }
+    const seriesSessions = slots
+      .filter((s) => s.linkedTaskId === liveFocusSeriesTask.id)
+      .sort(
+        (a, b) =>
+          (a.seriesOrder ?? a.seriesDayIndex ?? 999) -
+          (b.seriesOrder ?? b.seriesDayIndex ?? 999),
+      );
+    const nextQueued =
+      seriesSessions.find(
+        (s) => s.id !== liveFocusSession.id && !isSessionDoneForSeries(s, dailyLogs),
+      ) ?? null;
+    const momentum = evaluateSeriesMomentum({
+      task: liveFocusSeriesTask,
+      sessions: seriesSessions,
+      dailyLogs,
+      todayISO: liveTodayISO,
+    });
+    return { nextQueued, streak: momentum.streakCount };
+  }, [dailyLogs, liveFocusSeriesTask, liveFocusSession, liveTodayISO, slots]);
+
+  const redemptionStats = useMemo(() => {
+    const checkInVals = Object.values(progression.checkIns);
+    const fallbackAttempts = checkInVals.filter(
+      (c) => c.outcome === 'missed-rescued' || c.outcome === 'failed-locked',
+    ).length;
+    const fallbackWins = checkInVals.filter(
+      (c) =>
+        c.outcome === 'completed' &&
+        slots.some((s) => s.id === c.slotId && s.isRescueSlot),
+    ).length;
+    const attempts = Math.max(progression.redemptionAttempts ?? 0, fallbackAttempts);
+    const wins = Math.min(attempts, Math.max(progression.redemptionWins ?? 0, fallbackWins));
+    return { attempts, wins };
+  }, [progression.checkIns, progression.redemptionAttempts, progression.redemptionWins, slots]);
 
   const pendingMissedCount = useMemo(
     () => missedItems.filter((m) => m.status === 'active').length,
@@ -3968,6 +4524,7 @@ export default function App() {
               onOpenPapers={handleGoToPapers}
               onOpenAutoPlanDay={handleOpenAutoPlanDay}
               onOpenBounceBack={() => setBounceBackOpen(true)}
+              onStartFocusSession={handleStartFocusSession}
             />
           )}
 
@@ -3976,6 +4533,7 @@ export default function App() {
               slots={slots}
               tasks={tasks}
               missedItems={missedItems}
+              studio={studio}
               weekOffset={weekOffset}
               onChangeWeekOffset={setWeekOffset}
               fridayAnchor={fridayAnchor}
@@ -4000,6 +4558,8 @@ export default function App() {
               onConvertSlotToSeries={handleConvertSlotToSeries}
               onOpenMissedPage={handleGoToMissed}
               onOpenAutoPlanDay={handleOpenAutoPlanDay}
+              onRebalanceWeek={handleRebalanceWeek}
+              onStartFocusSession={handleStartFocusSession}
             />
           )}
 
@@ -4034,6 +4594,14 @@ export default function App() {
               onToggleUnitCovered={handleToggleUnitCovered}
               onOpenWeeklyFocusSuggest={handleOpenWeeklyFocusSuggest}
               onOpenFocusRush={handleOpenBlocker}
+              studio={studio}
+              userTemplates={userTemplates}
+              onSaveUserTemplate={handleSaveUserTemplate}
+              onDeleteUserTemplate={handleDeleteUserTemplate}
+              onPushUndo={pushUndo}
+              onStartFocusSession={handleStartFocusSession}
+              onRebalanceWeek={handleRebalanceWeek}
+              onCreateWrapUpRescueSeries={handleCreateWrapUpRescueSeries}
             />
           )}
 
@@ -4055,6 +4623,7 @@ export default function App() {
               onRequestSlotPicker={handleRequestSlotPicker}
               onToggleLinkedSlotComplete={handleToggleLinkedSlotComplete}
               onDeleteLinkedSlot={handleDeleteSlot}
+              onConvertToCoverSeries={handleConvertMissedToCoverSeries}
             />
           )}
 
@@ -4258,11 +4827,12 @@ export default function App() {
           />
         )}
 
-        {pendingCheckInQueue.length > 0 && !slotPickerState && (
+        {pendingCheckInQueue.length > 0 && !slotPickerState && !liveFocusSession && (
           <SlotCheckInModal
             queue={pendingCheckInQueue}
             missedItems={missedItems}
             pardonScrollCharges={progression.pardonScrollCharges ?? 0}
+            redemptionStats={redemptionStats}
             onComplete={handleCheckInComplete}
             onSplitAndFinish={handleCheckInSplit}
             onMissedChooseRescue={handleCheckInMissedRescue}
@@ -4271,6 +4841,100 @@ export default function App() {
             onUsePardonScroll={handleCheckInUsePardonScroll}
             onDismissForNow={handleDismissCheckInsForNow}
           />
+        )}
+
+        {liveFocusSession && (
+          <LiveFocusSessionModal
+            open
+            session={liveFocusSession}
+            seriesTask={liveFocusSeriesTask}
+            nextQueuedSession={liveFocusMeta.nextQueued}
+            seriesStreak={liveFocusMeta.streak}
+            progression={progression}
+            onToggleChecklistItem={handleLiveFocusToggleChecklistItem}
+            onStartManualLock={handleStartManualLock}
+            onReleaseLock={clearExpiredManualLock}
+            onCompleteSession={handleLiveFocusCompleteSession}
+            onSwitchSession={(nextSlot) => {
+              setLiveFocusSlotId(nextSlot.id);
+              if (nextSlot.autoBlock) {
+                handleStartManualLock(Math.max(15, getEffectiveDurationMinutes(nextSlot) || 60));
+              }
+            }}
+            onClose={() => setLiveFocusSlotId(null)}
+          />
+        )}
+
+        {rebalanceProposals && (
+          <CrystalSheet
+            open
+            onClose={() => setRebalanceProposals(null)}
+            maxWidthClass="max-w-lg"
+          >
+            <div className="p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4.5 w-4.5 text-cyan-600 dark:text-cyan-300" />
+                  <h3 className="font-brand text-base font-bold text-[#07142B] dark:text-white">
+                    Rebalance Week Preview ({rebalanceProposals.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRebalanceProposals(null)}
+                  aria-label="Close rebalance preview"
+                  className="ios-glass-control inline-flex h-8 w-8 items-center justify-center rounded-full text-[#07142B] dark:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mb-3 text-xs text-[#0B234A]/75 dark:text-sky-200/75">
+                Classes, school, and completed sessions stay anchored. Here is the smoother, conflict-free placement for upcoming self-study sessions:
+              </p>
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {rebalanceProposals.map((item) => (
+                  <div
+                    key={item.slotId}
+                    className="ios-glass-control flex items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[#07142B] dark:text-white">
+                        {item.title}
+                      </p>
+                      <p className="truncate text-[10.5px] text-[#0B234A]/65 dark:text-sky-200/65">
+                        {item.oldDay} {item.oldTimeLabel}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-bold text-cyan-700 dark:text-cyan-300">
+                        → {item.newDay} {formatTime12h(item.newStartTime)}
+                      </p>
+                      <p className="text-[10px] text-[#0B234A]/60 dark:text-sky-200/60">
+                        {formatDuration(item.durationMins)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRebalanceProposals(null)}
+                  className="ios-glass-control rounded-full px-4 py-2 text-xs font-semibold text-[#07142B] dark:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyRebalance}
+                  className="tactile-press inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2 text-xs font-bold text-white shadow-sm"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Apply Rebalance
+                </button>
+              </div>
+            </div>
+          </CrystalSheet>
         )}
 
         {slotPickerState && (
@@ -4298,6 +4962,32 @@ export default function App() {
           onClose={() => setBounceBackOpen(false)}
         />
         </Suspense>
+
+        {undoToastLabel && undoStack.length > 0 && (
+          <div className="fixed bottom-20 left-1/2 z-[65] -translate-x-1/2 px-3">
+            <div className="ios-glass-modal animate-water-bubble-in flex items-center gap-2.5 rounded-full border border-cyan-500/40 px-3.5 py-2 text-xs shadow-lg">
+              <span className="max-w-[200px] truncate font-semibold text-[#07142B] dark:text-white">
+                {undoToastLabel}
+              </span>
+              <button
+                type="button"
+                onClick={handleUndo}
+                className="tactile-press inline-flex items-center gap-1 rounded-full bg-cyan-500 px-2.5 py-1 text-[11px] font-bold text-white"
+              >
+                <Undo2 className="h-3 w-3" />
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setUndoToastLabel(null)}
+                aria-label="Dismiss undo"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#0B234A]/65 dark:text-sky-200/70"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

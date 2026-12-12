@@ -55,16 +55,41 @@ public class ThisWeekBlockerPlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
-    public void getPermissionStatus(PluginCall call) {
-        Context ctx = getContext();
+    private JSObject buildPermissionStatus(Context ctx) {
         JSObject ret = new JSObject();
         ret.put("isNativeAndroid", true);
         ret.put("usageAccess", hasUsageStatsPermission(ctx));
         ret.put("overlayAccess", hasOverlayPermission(ctx));
         ret.put("notifications", hasNotificationPermission(ctx));
         ret.put("batteryUnrestricted", isIgnoringBatteryOptimizations(ctx));
-        call.resolve(ret);
+        return ret;
+    }
+
+    private void emitPermissionStatus() {
+        try {
+            Context ctx = getContext();
+            if (ctx != null) {
+                notifyListeners("permissionsChanged", buildPermissionStatus(ctx));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        emitPermissionStatus();
+    }
+
+    @Override
+    protected void handleRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.handleRequestPermissionsResult(requestCode, permissions, grantResults);
+        emitPermissionStatus();
+    }
+
+    @PluginMethod
+    public void getPermissionStatus(PluginCall call) {
+        call.resolve(buildPermissionStatus(getContext()));
     }
 
     @PluginMethod

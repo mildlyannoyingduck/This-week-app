@@ -66,6 +66,7 @@ interface MissedViewProps {
   ) => void;
   onToggleLinkedSlotComplete: (slot: TimetableSlot) => void;
   onDeleteLinkedSlot: (slotId: string) => void;
+  onConvertToCoverSeries?: (item: MissedLessonItem) => void;
 }
 
 const REC_DURATION_CHIPS = [60, 90, 120, 180, 240, 300];
@@ -197,6 +198,7 @@ export const MissedView = memo(function MissedView({
   onRequestSlotPicker,
   onToggleLinkedSlotComplete,
   onDeleteLinkedSlot,
+  onConvertToCoverSeries,
 }: MissedViewProps) {
   const todayISO = getTodayISO();
   const dayToDateMap = useMemo(() => {
@@ -345,8 +347,9 @@ export const MissedView = memo(function MissedView({
     haptics.tap();
     const st = statsById[item.id];
     const rem = st?.remainingMins ?? getEffectiveStudyMins(item);
-    const defaultDur = rem <= 60 ? 60 : rem <= 90 ? 90 : 120;
-    const clampedSessions = Math.max(1, Math.min(14, sessionCount));
+    // Keep full duration unbroken (no 120m cap!)
+    const defaultDur = Math.max(30, Math.round(rem / 15) * 15);
+    const clampedSessions = Math.max(1, Math.min(21, sessionCount));
     onRequestSlotPicker(
       {
         title: item.title,
@@ -376,7 +379,7 @@ export const MissedView = memo(function MissedView({
       slots,
       subject: item.subject,
       totalRemainingMins: rem,
-      chunkMins: Math.min(90, Math.max(45, rem)),
+      chunkMins: Math.max(45, Math.min(180, Math.ceil(rem / 2 / 15) * 15)),
       timePreference: 'any',
       autoBlockDefault: item.autoBlockDefault,
       fridayWeekMode,
@@ -873,14 +876,29 @@ export const MissedView = memo(function MissedView({
                     </button>
 
                     {item.status === 'active' && !item.rescheduleLocked && (
-                      <button
-                        type="button"
-                        onClick={() => openSuggesterForItem(item)}
-                        className="tactile-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600/95 px-3.5 text-xs font-semibold text-white shadow-sm dark:bg-blue-500 whitespace-nowrap"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5" />
-                        <span>Suggest Slot</span>
-                      </button>
+                      <>
+                        {onConvertToCoverSeries && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              onConvertToCoverSeries(item);
+                            }}
+                            title="Open as mixed Recording → Revision → Questions cover series"
+                            className="ios-glass-control tactile-press inline-flex min-h-[38px] items-center gap-1 rounded-full px-3 text-xs font-semibold text-teal-700 dark:text-teal-300 whitespace-nowrap"
+                          >
+                            <span>Cover Series</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openSuggesterForItem(item)}
+                          className="tactile-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-blue-600/95 px-3.5 text-xs font-semibold text-white shadow-sm dark:bg-blue-500 whitespace-nowrap"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                          <span>Suggest Slot</span>
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1041,21 +1059,37 @@ export const MissedView = memo(function MissedView({
               <span className="tabular-nums text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                 +{draftReward.xp} XP · +{draftReward.cry}💎{' '}
                 <span className="font-normal text-[#0B234A]/65 dark:text-sky-200/70">
-                  ({draftCategory === 'homework' ? 'Active Study Curve' : 'Recording Catch-Up'})
+                  ({draftCategory === 'homework' ? 'Active Study' : 'Recording Catch-Up'})
                 </span>
               </span>
-              <input
-                type="number"
-                min={15}
-                step={15}
-                value={draftMins}
-                onChange={(e) => {
-                  const val = Math.max(15, Math.round(Number(e.target.value) || 30));
-                  setDraftMins(val);
-                }}
-                aria-label="Custom catch-up minutes"
-                className="ios-glass-control tabular-nums min-h-[32px] w-24 rounded-full px-3 text-center text-xs font-bold text-[#07142B] focus:outline-none dark:text-white"
-              />
+              <div className="flex items-center gap-1 text-xs font-bold text-[#07142B] dark:text-white">
+                <input
+                  type="number"
+                  min={0}
+                  value={Math.floor(draftMins / 60)}
+                  onChange={(e) => {
+                    const h = Math.max(0, Math.round(Number(e.target.value) || 0));
+                    setDraftMins(Math.max(15, h * 60 + (draftMins % 60)));
+                  }}
+                  aria-label="Custom catch-up hours"
+                  className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2 text-center text-xs focus:outline-none"
+                />
+                <span>h</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={15}
+                  value={draftMins % 60}
+                  onChange={(e) => {
+                    const m = Math.max(0, Math.min(59, Math.round(Number(e.target.value) || 0)));
+                    setDraftMins(Math.max(15, Math.floor(draftMins / 60) * 60 + m));
+                  }}
+                  aria-label="Custom catch-up minutes"
+                  className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2 text-center text-xs focus:outline-none"
+                />
+                <span>m</span>
+              </div>
             </div>
 
             {draftCategory === 'recording' && (

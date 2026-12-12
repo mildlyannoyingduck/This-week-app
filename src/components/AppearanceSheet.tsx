@@ -740,6 +740,199 @@ export const AppearanceSheet = memo(function AppearanceSheet({
               ariaLabel="Toggle Night Arctic Mode"
             />
           </div>
+
+          {/* Session & Series Studio (#30-#36) */}
+          <div className="ios-glass-control space-y-3 rounded-[24px] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#07142B] dark:text-white">
+                <Palette className="h-3.5 w-3.5 text-blue-600 dark:text-cyan-300" />
+                <span>Session &amp; Series Studio</span>
+              </p>
+              <span className="rounded-full bg-blue-500/12 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-cyan-300">
+                v5.9.9
+              </span>
+            </div>
+
+            {/* Density Mode (#35) */}
+            <div>
+              <p className="text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                Session Card Density
+              </p>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                {(['compact', 'comfortable', 'detailed'] as const).map((dens) => (
+                  <button
+                    key={dens}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      onChangeStudio({ ...studio, sessionDensity: dens });
+                    }}
+                    className={`min-h-[32px] rounded-full text-[11px] font-semibold capitalize ${
+                      (studio.sessionDensity ?? 'comfortable') === dens
+                        ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                        : 'ios-glass-tile text-[#07142B] dark:text-sky-100'
+                    }`}
+                  >
+                    {dens}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Block Element Toggles (#35) */}
+            <div className="space-y-2 border-t border-blue-950/10 pt-2.5 dark:border-white/10">
+              {(
+                [
+                  { key: 'showBreakIntervals', label: 'Break Interval Stripes', def: true },
+                  { key: 'showTransitBuffers', label: 'Commute Transit Buffers', def: true },
+                  { key: 'showSeriesRailOnBlocks', label: 'Series S# Indicator', def: true },
+                  { key: 'showAutoLockBadge', label: 'Auto-Lock Shield Badge', def: true },
+                  { key: 'showChecklistBarOnBlocks', label: 'Checklist Progress Bars', def: true },
+                  { key: 'showGhostDeadlineSlots', label: 'Timetable Ghost Deadline Slots', def: true },
+                ] as const
+              ).map((item) => {
+                const checked = studio[item.key] ?? item.def;
+                return (
+                  <div key={item.key} className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#07142B] dark:text-sky-100">
+                      {item.label}
+                    </span>
+                    <LiquidSwitch
+                      checked={checked}
+                      onToggle={() => onChangeStudio({ ...studio, [item.key]: !checked })}
+                      ariaLabel={`Toggle ${item.label}`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Default Ring Style & Checklist Style (#30, #31) */}
+            <div className="space-y-2 border-t border-blue-950/10 pt-2.5 dark:border-white/10">
+              <p className="text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                Default Series Ring Style
+              </p>
+              <div className="grid grid-cols-4 gap-1">
+                {(['donut', 'segmented', 'bar', 'ticks'] as const).map((rs) => (
+                  <button
+                    key={rs}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      onChangeStudio({ ...studio, defaultRingStyle: rs });
+                    }}
+                    className={`min-h-[30px] rounded-full text-[10.5px] font-semibold capitalize ${
+                      (studio.defaultRingStyle ?? 'donut') === rs
+                        ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                        : 'ios-glass-tile'
+                    }`}
+                  >
+                    {rs}
+                  </button>
+                ))}
+              </div>
+
+              <p className="pt-1 text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                Default Checklist Glyph &amp; Done Treatment
+              </p>
+              <div className="grid grid-cols-4 gap-1">
+                {(['circle', 'square', 'star', 'habit-ring'] as const).map((cs) => (
+                  <button
+                    key={cs}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      onChangeStudio({ ...studio, defaultChecklistStyle: cs });
+                    }}
+                    className={`min-h-[30px] rounded-full text-[10.5px] font-semibold ${
+                      (studio.defaultChecklistStyle ?? 'circle') === cs
+                        ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                        : 'ios-glass-tile'
+                    }`}
+                  >
+                    {cs === 'habit-ring' ? 'Ring' : cs}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'strike', label: 'Strikethrough' },
+                    { id: 'dim', label: 'Dim' },
+                    { id: 'move-done', label: 'Move to Done' },
+                  ] as const
+                ).map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      onChangeStudio({ ...studio, defaultCheckedTreatment: tr.id });
+                    }}
+                    className={`min-h-[30px] rounded-full text-[10.5px] font-semibold ${
+                      (studio.defaultCheckedTreatment ?? 'strike') === tr.id
+                        ? 'bg-emerald-600 text-white'
+                        : 'ios-glass-tile'
+                    }`}
+                  >
+                    {tr.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Kind Icon Swapper (#34) */}
+            <div className="border-t border-blue-950/10 pt-2.5 dark:border-white/10">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
+                  Kind Icon Library
+                </p>
+                {studio.kindIcons && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeStudio({ ...studio, kindIcons: undefined })}
+                    className="text-[10px] font-semibold text-orange-600 dark:text-orange-300"
+                  >
+                    Reset Icons
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { kind: 'live', label: 'Live', def: '🏫' },
+                    { kind: 'recording', label: 'Rec', def: '🎥' },
+                    { kind: 'discussion', label: 'Discuss', def: '🗣️' },
+                    { kind: 'study', label: 'Study', def: '📖' },
+                    { kind: 'revision', label: 'Revise', def: '🔁' },
+                    { kind: 'questions', label: 'Qs', def: '✏️' },
+                  ] as const
+                ).map((item) => (
+                  <label
+                    key={item.kind}
+                    className="ios-glass-tile flex items-center justify-between gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-semibold"
+                  >
+                    <span>{item.label}</span>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={studio.kindIcons?.[item.kind] ?? item.def}
+                      onChange={(e) =>
+                        onChangeStudio({
+                          ...studio,
+                          kindIcons: {
+                            ...(studio.kindIcons ?? {}),
+                            [item.kind]: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-8 bg-transparent text-center text-sm focus:outline-none"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="mt-3 space-y-3">

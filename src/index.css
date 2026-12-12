@@ -59,6 +59,24 @@
   --glass-modal-dark-low: 0.400;
   --glass-border-light: 0.802;
   --glass-border-dark: 0.490;
+  /* v5.9.9 Series & Session Design System Tokens */
+  --subj-bio: #10B981;
+  --subj-chem: #0EA5E9;
+  --subj-phys: #F59E0B;
+  --subj-other: #8B5CF6;
+  --surface-1: rgba(255, 255, 255, 0.56);
+  --surface-2: rgba(240, 247, 255, 0.72);
+  --surface-3: rgba(255, 255, 255, 0.88);
+  --radius-card: 24px;
+  --radius-pill: 9999px;
+  --motion-fast: 150ms;
+  --motion-med: 280ms;
+}
+
+.dark {
+  --surface-1: rgba(7, 20, 48, 0.54);
+  --surface-2: rgba(11, 28, 66, 0.70);
+  --surface-3: rgba(15, 35, 80, 0.88);
 }
 
 .arctic-grid-bg {
@@ -930,6 +948,7 @@
 .a07-perf .animate-spin-cw,
 .a07-perf .animate-spin-ccw,
 .a07-perf .animate-card-cascade,
+.a07-perf .animate-ring-shimmer,
 .a07-perf .liquid-fill-wave::after,
 .a07-perf .water-meniscus-drift {
   animation: none !important;
@@ -1763,4 +1782,71 @@
   animation: fxBurstPop 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* v5.9.9 Break Interval Hatch, Ring Idle Shimmer, Pip Pop & Conflict Shake */
+.break-interval-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.16),
+    rgba(245, 158, 11, 0.16) 5px,
+    rgba(255, 255, 255, 0.10) 5px,
+    rgba(255, 255, 255, 0.10) 10px
+  );
+}
+
+.dark .break-interval-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(251, 191, 36, 0.20),
+    rgba(251, 191, 36, 0.20) 5px,
+    rgba(6, 16, 40, 0.22) 5px,
+    rgba(6, 16, 40, 0.22) 10px
+  );
+}
+
+@keyframes ringIdleShimmer {
+  0%, 72% {
+    opacity: 0;
+    transform: rotate(-18deg) scale(0.96);
+  }
+  84% {
+    opacity: 0.55;
+    transform: rotate(10deg) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(28deg) scale(1.04);
+  }
+}
+
+.animate-ring-shimmer {
+  animation: ringIdleShimmer 8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes pipPopBounce {
+  0% {
+    transform: scale(0.7);
+  }
+  55% {
+    transform: scale(1.38);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-pip-pop {
+  animation: pipPopBounce 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes conflictShakeX {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-4px, 0, 0); }
+  45% { transform: translate3d(4px, 0, 0); }
+  70% { transform: translate3d(-3px, 0, 0); }
+}
+
+.animate-conflict-shake {
+  animation: conflictShakeX 280ms ease-out;
+}
 

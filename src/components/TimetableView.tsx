@@ -15,9 +15,11 @@ import {
   Minimize2,
   Navigation,
   PencilLine,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Trash2,
   Unlock,
   X,
@@ -53,6 +55,7 @@ import {
   SYLLABUS_UNITS,
 } from '../data/previewData';
 import {
+  AppearanceStudioConfig,
   ClassMode,
   DayCompletionLog,
   DayOfWeek,
@@ -100,10 +103,13 @@ import { CrystalWandIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
+import { getSessionIconGlyph, StatusPill } from './SeriesSessionPrimitives';
+
 interface TimetableViewProps {
   slots: TimetableSlot[];
   tasks?: StudyTask[];
   missedItems?: MissedLessonItem[];
+  studio?: AppearanceStudioConfig;
   weekOffset?: number;
   onChangeWeekOffset?: (offset: number) => void;
   fridayAnchor?: FridayAnchor;
@@ -135,6 +141,8 @@ interface TimetableViewProps {
   onConvertSlotToSeries?: (slot: TimetableSlot) => void;
   onOpenMissedPage?: () => void;
   onOpenAutoPlanDay?: () => void;
+  onRebalanceWeek?: () => void;
+  onStartFocusSession?: (slot: TimetableSlot) => void;
 }
 
 const GRID_START_HOUR = 0;
@@ -179,10 +187,21 @@ interface PendingRecurringDrop {
   newEndTime: string;
 }
 
+interface PendingConflictDrop {
+  slot: TimetableSlot;
+  originDateISO: string;
+  targetDay: DayOfWeek;
+  targetDateISO: string;
+  newStartTime: string;
+  newEndTime: string;
+  conflictTitles: string[];
+}
+
 export const TimetableView = memo(function TimetableView({
   slots,
   tasks = [],
   missedItems,
+  studio,
   weekOffset,
   onChangeWeekOffset,
   fridayAnchor,
@@ -207,6 +226,8 @@ export const TimetableView = memo(function TimetableView({
   onConvertSlotToSeries,
   onOpenMissedPage,
   onOpenAutoPlanDay,
+  onRebalanceWeek,
+  onStartFocusSession,
 }: TimetableViewProps) {
   const todayDow = getDayOfWeek();
   const [viewMode, setViewMode] = useState<'grid' | 'day'>('grid');
@@ -419,7 +440,12 @@ export const TimetableView = memo(function TimetableView({
   const [pendingRecurringDrop, setPendingRecurringDrop] = useState<PendingRecurringDrop | null>(
     null,
   );
+  const [pendingConflictDrop, setPendingConflictDrop] = useState<PendingConflictDrop | null>(
+    null,
+  );
 
+  const filteredSlotsByDayRef = useRef(filteredSlotsByDay);
+  filteredSlotsByDayRef.current = filteredSlotsByDay;
   const weekDaysRef = useRef(weekDays);
   weekDaysRef.current = weekDays;
   const activeWeekOffsetRef = useRef(activeWeekOffset);
@@ -428,6 +454,70 @@ export const TimetableView = memo(function TimetableView({
   setWeekOffsetRef.current = setWeekOffset;
   const isRotatedLandscapeRef = useRef(false);
   isRotatedLandscapeRef.current = horizontalOpen && isPortraitViewport;
+
+  const findConflictsForTarget = useCallback(
+    (day: DayOfWeek, startMin: number, durMin: number, excludeSlotId: string): string[] => {
+      const endMin = startMin + durMin;
+      const dayList = filteredSlotsByDayRef.current[day] ?? [];
+      const hits: string[] = [];
+      for (const s of dayList) {
+        if (s.id === excludeSlotId) continue;
+        const sStart = toMinutes(s.startTime);
+        const sDur = Math.max(15, getDurationMinutes(s.startTime, s.endTime));
+        const sEnd = sStart + sDur;
+        if (startMin < sEnd && endMin > sStart) {
+          hits.push(s.title);
+        }
+      }
+      return hits;
+    },
+    [],
+  );
+
+  // Ghost suggestions on Timetable showing where unbooked queued series sessions must land before deadline (#2)
+  const ghostSlotsByDay = useMemo(() => {
+    const map: Record<DayOfWeek, Array<{ task: StudyTask; session: TimetableSlot; startMin: number; durMin: number }>> = {
+      Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [], Sun: [],
+    };
+    if (studio && studio.showGhostDeadlineSlots === false) return map;
+    const queuedByTask = new Map<string, TimetableSlot[]>();
+    for (const s of slots) {
+      if (s.isUnscheduled && !s.isCompleted && s.linkedTaskId) {
+        const arr = queuedByTask.get(s.linkedTaskId) ?? [];
+        arr.push(s);
+        queuedByTask.set(s.linkedTaskId, arr);
+      }
+    }
+    for (const task of tasks) {
+      if (task.status !== 'active' || !task.deadlineISO) continue;
+      const queued = queuedByTask.get(task.id) ?? [];
+      if (queued.length === 0) continue;
+      const eligibleDays = weekDays.filter((wd) => wd.dateISO <= task.deadlineISO! && wd.dateISO >= getTodayISO());
+      let qIdx = 0;
+      for (const wd of eligibleDays) {
+        if (qIdx >= queued.length) break;
+        const qSlot = queued[qIdx];
+        const durMin = Math.max(30, qSlot.plannedDurationMins || task.defaultSessionMins || 60);
+        const dayBusy = (filteredSlotsByDay[wd.day] ?? [])
+          .map((s) => ({
+            s: toMinutes(s.startTime),
+            e: toMinutes(s.startTime) + Math.max(15, getDurationMinutes(s.startTime, s.endTime)),
+          }))
+          .sort((a, b) => a.s - b.s);
+        let cursor = 17 * 60;
+        for (const b of dayBusy) {
+          if (b.e <= cursor) continue;
+          if (b.s - cursor >= durMin) break;
+          cursor = Math.max(cursor, b.e + 15);
+        }
+        if (cursor + durMin <= 23 * 60 + 30) {
+          map[wd.day].push({ task, session: qSlot, startMin: cursor, durMin });
+          qIdx += 1;
+        }
+      }
+    }
+    return map;
+  }, [slots, tasks, weekDays, filteredSlotsByDay, studio]);
 
   const hours = Array.from(
     { length: GRID_END_HOUR - GRID_START_HOUR + 1 },
@@ -1127,6 +1217,10 @@ export const TimetableView = memo(function TimetableView({
         }
       }
 
+      if (targetColIdx !== cur.targetColIdx || targetStartMin !== cur.targetStartMin) {
+        haptics.tick();
+      }
+
       const nextDrag: ActiveDragState = {
         ...cur,
         targetColIdx,
@@ -1167,6 +1261,27 @@ export const TimetableView = memo(function TimetableView({
         targetDayInfo.dateISO === finalDrag.originDateISO &&
         newStartTime === finalDrag.slot.startTime
       ) {
+        return;
+      }
+
+      const conflictTitles = findConflictsForTarget(
+        targetDayInfo.day,
+        finalDrag.targetStartMin,
+        finalDrag.durMin,
+        finalDrag.slot.id,
+      );
+
+      if (conflictTitles.length > 0 && finalDrag.slot.specificDateISO) {
+        haptics.tap();
+        setPendingConflictDrop({
+          slot: finalDrag.slot,
+          originDateISO: finalDrag.originDateISO,
+          targetDay: targetDayInfo.day,
+          targetDateISO: targetDayInfo.dateISO,
+          newStartTime,
+          newEndTime,
+          conflictTitles,
+        });
         return;
       }
 
@@ -1231,6 +1346,20 @@ export const TimetableView = memo(function TimetableView({
             size="md"
             className="min-w-[144px]"
           />
+
+          {onRebalanceWeek && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onRebalanceWeek();
+              }}
+              className="ios-glass-control tactile-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-blue-700 whitespace-nowrap shrink-0 dark:text-cyan-200"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Rebalance</span>
+            </button>
+          )}
 
           {onOpenAutoPlanDay && (
             <button
@@ -1950,34 +2079,82 @@ export const TimetableView = memo(function TimetableView({
                           );
                         })}
 
-                        {/* Physical Drag-and-Drop Snap Target Ghost */}
-                        {isGhostInThisCol && activeDrag && (
-                          <div
-                            aria-hidden="true"
-                            style={{
-                              top: `${Math.max(2, (activeDrag.targetStartMin / 60) * HOUR_HEIGHT + 1)}px`,
-                              height: `${Math.max(24, (activeDrag.durMin / 60) * HOUR_HEIGHT - 2)}px`,
-                            }}
-                            className={`pointer-events-none absolute left-1 right-1 z-30 scale-[1.03] overflow-hidden rounded-[18px] border-2 border-dashed border-cyan-400 py-1.5 pl-3.5 pr-2 shadow-2xl ${
-                              getSlotGlassClass(activeDrag.slot)
-                            }`}
-                          >
-                            <span
-                              className={`absolute bottom-1.5 left-1.5 top-1.5 w-1 rounded-full ${
-                                getSlotVisualMeta(activeDrag.slot).bar
+                        {/* Physical Drag-and-Drop Snap Target Ghost with Floating Time Pill & Conflict Alert */}
+                        {isGhostInThisCol && activeDrag && (() => {
+                          const dragConflicts = findConflictsForTarget(
+                            wd.day,
+                            activeDrag.targetStartMin,
+                            activeDrag.durMin,
+                            activeDrag.slot.id,
+                          );
+                          const hasDragConflict = dragConflicts.length > 0;
+                          const ghostStartStr = formatTime12h(minutesToHHMM(activeDrag.targetStartMin));
+                          const ghostEndStr = formatTime12h(minutesToHHMM(activeDrag.targetStartMin + activeDrag.durMin));
+                          return (
+                            <div
+                              aria-hidden="true"
+                              style={{
+                                top: `${Math.max(2, (activeDrag.targetStartMin / 60) * HOUR_HEIGHT + 1)}px`,
+                                height: `${Math.max(24, (activeDrag.durMin / 60) * HOUR_HEIGHT - 2)}px`,
+                              }}
+                              className={`pointer-events-none absolute left-1 right-1 z-30 scale-[1.03] -rotate-[0.8deg] overflow-visible rounded-[18px] border-2 border-dashed py-1.5 pl-3.5 pr-2 shadow-2xl transition-transform ${
+                                hasDragConflict
+                                  ? 'animate-conflict-shake border-rose-500 bg-rose-500/20 dark:bg-rose-500/25'
+                                  : `border-cyan-400 ${getSlotGlassClass(activeDrag.slot)}`
                               }`}
-                            />
-                            <p className="truncate text-[11px] font-bold">
-                              {activeDrag.slot.title}
+                            >
+                              <div
+                                className={`tabular-nums absolute -top-6 left-0 z-40 whitespace-nowrap rounded-full px-2 py-0.5 text-[9.5px] font-bold text-white shadow-lg ${
+                                  hasDragConflict ? 'bg-rose-600' : 'bg-blue-600 dark:bg-cyan-500 dark:text-[#04143B]'
+                                }`}
+                              >
+                                → {wd.day} {ghostStartStr}–{ghostEndStr}
+                                {hasDragConflict ? ` · Conflict (${dragConflicts[0]})` : ''}
+                              </div>
+                              <span
+                                className={`absolute bottom-1.5 left-1.5 top-1.5 w-1 rounded-full ${
+                                  hasDragConflict ? 'bg-rose-500' : getSlotVisualMeta(activeDrag.slot).bar
+                                }`}
+                              />
+                              <p className="truncate text-[11px] font-bold">
+                                {activeDrag.slot.title}
+                              </p>
+                              <p
+                                className={`tabular-nums truncate text-[10px] font-semibold ${
+                                  hasDragConflict
+                                    ? 'text-rose-700 dark:text-rose-200'
+                                    : 'text-cyan-700 dark:text-cyan-200'
+                                }`}
+                              >
+                                {ghostStartStr} – {ghostEndStr}
+                              </p>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Ghost Deadline Need-To-Land Slots (#2) */}
+                        {(ghostSlotsByDay[wd.day] ?? []).map((g) => (
+                          <button
+                            key={`ghost-${g.session.id}`}
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              onOpenPlannerForTask?.(g.task.id);
+                            }}
+                            style={{
+                              top: `${Math.max(2, (g.startMin / 60) * HOUR_HEIGHT + 1)}px`,
+                              height: `${Math.max(26, (g.durMin / 60) * HOUR_HEIGHT - 2)}px`,
+                            }}
+                            className="absolute left-1 right-1 z-[5] overflow-hidden rounded-[16px] border border-dashed border-amber-500/55 bg-amber-500/8 px-2 py-1 text-left opacity-80 transition-opacity hover:opacity-100 dark:border-amber-300/45 dark:bg-amber-400/10"
+                          >
+                            <p className="truncate text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
+                              👻 Ghost · {g.session.title}
                             </p>
-                            <p className="tabular-nums truncate text-[10px] font-semibold text-cyan-700 dark:text-cyan-200">
-                              {formatTime12h(minutesToHHMM(activeDrag.targetStartMin))} –{' '}
-                              {formatTime12h(
-                                minutesToHHMM(activeDrag.targetStartMin + activeDrag.durMin),
-                              )}
+                            <p className="tabular-nums truncate text-[8.5px] font-medium text-amber-700/80 dark:text-amber-200/75">
+                              Before {formatShortDateISO(g.task.deadlineISO!)} · Tap to schedule
                             </p>
-                          </div>
-                        )}
+                          </button>
+                        ))}
 
                         {colSlots.map((slot) => {
                           const startMin = toMinutes(slot.startTime);
@@ -1987,16 +2164,41 @@ export const TimetableView = memo(function TimetableView({
                           const compact = durMin <= 45;
                           const subj = getSlotVisualMeta(slot);
                           const school = isSchoolSlot(slot);
+                          const kindGlyph = getSessionIconGlyph(slot, studio);
                           const isBeingDragged =
                             activeDrag?.slot.id === slot.id &&
                             activeDrag?.originDateISO === wd.dateISO;
                           const isSlotDone = completedIdsForDay.includes(slot.id);
+                          const loggedPartialMins = dailyLogs?.[wd.dateISO]?.loggedMinutesBySlot?.[slot.id] ?? 0;
+                          const isPartial =
+                            !isSlotDone &&
+                            (Boolean(dailyLogs?.[wd.dateISO]?.incompleteSlotIds?.includes(slot.id)) ||
+                              loggedPartialMins > 0);
+                          const partialPct = isPartial
+                            ? Math.min(95, Math.max(12, Math.round((Math.max(15, loggedPartialMins) / Math.max(15, durMin)) * 100)))
+                            : 0;
+                          const accentHex = slot.accentColorOverride || subj.accentHex;
                           const titleClampClass =
                             heightPx >= 96
                               ? 'line-clamp-3 break-words'
                               : heightPx >= 56
                                 ? 'line-clamp-2 break-words'
                                 : 'truncate';
+
+                          // Ordered badges capped at 2 + overflow
+                          const gridBadges: string[] = [];
+                          const rk = resolveSlotSessionKind(slot);
+                          if (rk === 'recording' && slot.playbackSpeed && slot.playbackSpeed !== 1) {
+                            gridBadges.push(`${slot.playbackSpeed}×`);
+                          }
+                          if ((studio?.showAutoLockBadge ?? true) && slot.autoBlock && !school) {
+                            gridBadges.push('🔒');
+                          }
+                          if (slot.isRescueSlot) gridBadges.push('⚔️');
+                          if (slot.rescheduleLocked) gridBadges.push('2nd');
+                          if (slot.mode === 'physical' && !school) gridBadges.push('🚗');
+                          const visibleGridBadges = gridBadges.slice(0, 2);
+                          const extraGridBadges = Math.max(0, gridBadges.length - 2);
 
                           return (
                             <div
@@ -2017,40 +2219,55 @@ export const TimetableView = memo(function TimetableView({
                               style={{
                                 top: `${Math.max(2, topPx + 1)}px`,
                                 height: `${Math.max(24, heightPx - 2)}px`,
+                                borderLeftWidth: '4px',
+                                borderLeftColor: accentHex,
+                                backgroundImage: school
+                                  ? undefined
+                                  : `linear-gradient(135deg, ${accentHex}14, ${accentHex}08)`,
                                 WebkitTouchCallout: 'none',
                               }}
-                              className={`tactile-press absolute left-1 right-1 cursor-pointer select-none overflow-hidden rounded-[18px] py-1.5 pl-3.5 pr-1.5 text-left transition-opacity duration-150 ${
+                              className={`tactile-press absolute left-1 right-1 cursor-pointer select-none overflow-hidden rounded-[18px] py-1.5 pl-2.5 pr-1.5 text-left transition-opacity duration-150 ${
                                 getSlotGlassClass(slot)
-                              } ${isBeingDragged ? 'border-dashed opacity-30' : 'opacity-100'}`}
+                              } ${slot.isRescueSlot ? 'border border-dashed border-rose-500/55' : ''} ${
+                                isBeingDragged
+                                  ? 'border-dashed opacity-30'
+                                  : isSlotDone
+                                    ? 'opacity-65'
+                                    : school
+                                      ? 'opacity-90 saturate-75'
+                                      : 'opacity-100'
+                              }`}
                             >
-                              <span
-                                aria-hidden="true"
-                                className={`absolute bottom-1.5 left-1.5 top-1.5 w-1 rounded-full ${subj.bar}`}
-                              />
                               <div className="flex items-start justify-between gap-1">
                                 <p
                                   className={`${titleClampClass} text-[11px] font-bold leading-snug ${
                                     school ? subj.text : ''
-                                  }`}
+                                  } ${isSlotDone ? 'line-through decoration-1 opacity-85' : ''}`}
                                 >
+                                  <span className="mr-1 text-[10px]" aria-hidden="true">
+                                    {school ? '🏫' : kindGlyph}
+                                  </span>
                                   {slot.title}
                                 </p>
                                 <div className="flex shrink-0 items-center gap-0.5">
                                   {isSlotDone && (
                                     <Check className="mt-0.5 h-2.5 w-2.5 text-emerald-600 dark:text-emerald-300" />
                                   )}
-                                  {slot.isRescueSlot && (
-                                    <span className="rounded-full bg-amber-500/25 px-1 text-[8px] font-bold text-amber-800 dark:text-amber-200">
-                                      CB
-                                    </span>
+                                  {school && !isSlotDone && (
+                                    <Lock className="mt-0.5 h-2.5 w-2.5 opacity-60" />
                                   )}
-                                  {slot.rescheduleLocked && (
-                                    <span className="rounded-full bg-rose-500/25 px-1 text-[8px] font-bold text-rose-700 dark:text-rose-200">
-                                      2nd
+                                  {visibleGridBadges.map((bg) => (
+                                    <span
+                                      key={bg}
+                                      className="rounded-full bg-white/45 px-1 text-[8px] font-bold text-[#07142B] dark:bg-sky-950/60 dark:text-sky-100"
+                                    >
+                                      {bg}
                                     </span>
-                                  )}
-                                  {slot.autoBlock && !compact && (
-                                    <Lock className="mt-0.5 h-2.5 w-2.5 shrink-0 opacity-75" />
+                                  ))}
+                                  {extraGridBadges > 0 && (
+                                    <span className="rounded-full bg-slate-500/20 px-1 text-[8px] font-bold">
+                                      +{extraGridBadges}
+                                    </span>
                                   )}
                                   {!slot.rescheduleLocked && (
                                     <span
@@ -2090,14 +2307,16 @@ export const TimetableView = memo(function TimetableView({
                                 return (
                                   <p className="tabular-nums mt-0.5 truncate text-[10px] opacity-75">
                                     {slot.startTime}–{slot.endTime}
-                                    {iv ? ` · Brk ${iv.startTime}–${iv.endTime}` : ''}
+                                    {iv && (studio?.showBreakIntervals ?? true)
+                                      ? ` · ☕${formatDuration(iv.durationMins)}`
+                                      : ''}
                                     {(slot.checklist?.length ?? 0) > 0
                                       ? ` · ✓${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length}`
                                       : ''}
                                   </p>
                                 );
                               })()}
-                              {(() => {
+                              {(studio?.showBreakIntervals ?? true) && (() => {
                                 const iv = getSessionIntervalWindow(slot);
                                 if (!iv || heightPx < 92) return null;
                                 const offsetPx = ((iv.startMin - startMin) / 60) * HOUR_HEIGHT;
@@ -2107,14 +2326,23 @@ export const TimetableView = memo(function TimetableView({
                                   <div
                                     aria-hidden="true"
                                     style={{ top: `${offsetPx}px`, height: `${ivHeightPx}px` }}
-                                    className="transit-hatch pointer-events-none absolute left-2.5 right-1 flex items-center justify-center border-y border-dashed border-sky-400/55 px-1.5 text-center dark:border-cyan-300/40"
+                                    className="break-interval-hatch pointer-events-none absolute left-1 right-1 flex items-center justify-center gap-1 border-y border-dashed border-amber-500/55 px-1.5 text-center dark:border-amber-300/40"
                                   >
-                                    <span className="tabular-nums truncate text-[9px] font-semibold text-sky-950/80 dark:text-cyan-100/90">
+                                    <Coffee className="h-2.5 w-2.5 shrink-0 text-amber-700 dark:text-amber-300" />
+                                    <span className="tabular-nums truncate text-[9px] font-semibold text-amber-900 dark:text-amber-100">
                                       Break {iv.startTime}–{iv.endTime}
                                     </span>
                                   </div>
                                 );
                               })()}
+                              {isPartial && (
+                                <div className="absolute bottom-0 left-0 right-0 h-1 bg-amber-500/20">
+                                  <div
+                                    className="h-full bg-amber-500"
+                                    style={{ width: `${partialPct}%` }}
+                                  />
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -3127,7 +3355,7 @@ export const TimetableView = memo(function TimetableView({
               <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
                 Self-Study Type
               </label>
-              <div className="ios-glass-control mt-1 grid grid-cols-2 gap-1 rounded-full p-1">
+              <div className="ios-glass-control mt-1 grid grid-cols-3 gap-1 rounded-[20px] p-1">
                 {SELF_STUDY_SESSION_KINDS.map((kindId) => {
                   const meta = SESSION_KIND_META[kindId];
                   const active = selfSessionKind === kindId;
@@ -3811,6 +4039,73 @@ export const TimetableView = memo(function TimetableView({
         )}
       </CrystalSheet>
 
+      {/* Drag-and-Drop Conflict Confirmation Sheet (#25) */}
+      <CrystalSheet
+        open={pendingConflictDrop !== null}
+        onClose={() => setPendingConflictDrop(null)}
+        maxWidthClass="max-w-md"
+      >
+        {pendingConflictDrop && (
+          <>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-rose-600 dark:text-rose-300">
+                  Time Overlap Warning
+                </p>
+                <h3 className="mt-0.5 text-lg font-bold text-[#07142B] dark:text-white">
+                  {pendingConflictDrop.slot.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingConflictDrop(null)}
+                className="ios-glass-control inline-flex h-9 w-9 items-center justify-center rounded-full"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-[#0B234A]/80 dark:text-sky-100/85">
+              Dropping onto{' '}
+              <span className="font-semibold">
+                {pendingConflictDrop.targetDay} {formatTime12h(pendingConflictDrop.newStartTime)}–
+                {formatTime12h(pendingConflictDrop.newEndTime)}
+              </span>{' '}
+              overlaps{' '}
+              <span className="font-bold text-rose-700 dark:text-rose-300">
+                {pendingConflictDrop.conflictTitles.join(', ')}
+              </span>
+              . Keep it there anyway?
+            </p>
+            <div className="mt-4 flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingConflictDrop(null)}
+                className="ios-glass-control min-h-[44px] flex-1 rounded-full px-4 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.success();
+                  onUpdateSlot({
+                    ...pendingConflictDrop.slot,
+                    day: pendingConflictDrop.targetDay,
+                    specificDateISO: pendingConflictDrop.targetDateISO,
+                    startTime: pendingConflictDrop.newStartTime,
+                    endTime: pendingConflictDrop.newEndTime,
+                  });
+                  setPendingConflictDrop(null);
+                }}
+                className="min-h-[44px] flex-1 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white shadow-lg shadow-rose-600/25"
+              >
+                Place Anyway
+              </button>
+            </div>
+          </>
+        )}
+      </CrystalSheet>
+
       {clockTarget !== null && (
         <GlassTimePicker
           open
@@ -3881,6 +4176,11 @@ export const TimetableView = memo(function TimetableView({
               : undefined;
             const checklist = peekSlot.checklist ?? [];
             const doneChecks = checklist.filter((c) => c.done).length;
+            const seriesPeers = linkedTask
+              ? slots
+                  .filter((s) => s.linkedTaskId === linkedTask.id)
+                  .sort((a, b) => (a.seriesOrder ?? a.seriesDayIndex ?? 999) - (b.seriesOrder ?? b.seriesDayIndex ?? 999))
+              : [];
 
             const upgradeToFullView = () => {
               lastSlotTapRef.current = null;
@@ -3899,18 +4199,36 @@ export const TimetableView = memo(function TimetableView({
                 }}
                 className={`${peekClosing ? 'animate-water-bubble-out' : 'animate-water-bubble-in'} ios-glass-modal relative w-full max-w-sm overflow-hidden rounded-[30px] p-5 text-[#07142B] shadow-2xl dark:text-white`}
               >
-                {/* Top Row: Subject & Date Metadata + Close */}
+                {/* Grab Handle Bar */}
+                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#07142B]/20 dark:bg-sky-200/25" />
+
+                {/* Top Row: Subject & Date Metadata + Status Pill + Close */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1 pt-0.5">
-                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-medium text-[#0B234A]/75 dark:text-sky-200/80">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#0B234A]/75 dark:text-sky-200/80">
+                      <span
+                        className="inline-block h-2.5 w-1 rounded-full"
+                        style={{ backgroundColor: subj.accentHex }}
+                      />
+                      <span aria-hidden="true">{school ? '🏫' : getSessionIconGlyph(peekSlot, studio)}</span>
                       <span className={`font-bold ${subj.text}`}>{subj.name}</span>
-                      <span aria-hidden="true" className="opacity-45">·</span>
-                      <span>{school ? 'School' : formatSessionKindLabel(peekSlot)}</span>
                       <span aria-hidden="true" className="opacity-45">·</span>
                       <span className="tabular-nums">
                         {peekSlot.day} {formatShortDateISO(peekTarget.dateISO)}
                       </span>
-                    </p>
+                      <StatusPill
+                        compact
+                        status={
+                          isSlotDone
+                            ? 'completed'
+                            : peekSlot.isRescueSlot
+                              ? 'rescue'
+                              : dailyLogs?.[peekTarget.dateISO]?.incompleteSlotIds?.includes(peekSlot.id)
+                                ? 'partial'
+                                : 'upcoming'
+                        }
+                      />
+                    </div>
 
                     {/* Full Unwrapped Session Name (tapping title upgrades to Full View) */}
                     <button
@@ -3958,8 +4276,11 @@ export const TimetableView = memo(function TimetableView({
                         {peekSlot.specificDateISO ? 'One-off session' : 'Weekly recurring'}
                       </p>
                       {peekIv && (
-                        <p className="tabular-nums mt-0.5 text-[11px] font-semibold text-sky-700 dark:text-cyan-300">
-                          Break {formatTime12h(peekIv.startTime)} – {formatTime12h(peekIv.endTime)} ({formatDuration(peekIv.durationMins)} excluded)
+                        <p className="tabular-nums mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          <Coffee className="h-3 w-3" />
+                          <span>
+                            Booked {formatDuration(getDurationMinutes(peekSlot.startTime, peekSlot.endTime))} · Effective {formatDuration(durMins)}
+                          </span>
                         </p>
                       )}
                     </div>
@@ -3974,30 +4295,61 @@ export const TimetableView = memo(function TimetableView({
                   </div>
                 </button>
 
-                {/* Context Details: Series Link, Syllabus Unit, Mode/Notes */}
+                {/* Context Details: Mini Series Rail, Syllabus Unit, Mode/Notes */}
                 {(linkedTask || unitObj || peekSlot.notes || peekSlot.subtitle) && (
-                  <div className="mt-3 space-y-1.5 border-t border-white/30 pt-3 text-xs dark:border-sky-300/15">
+                  <div className="mt-3 space-y-2 border-t border-white/30 pt-3 text-xs dark:border-sky-300/15">
                     {linkedTask && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-blue-700 dark:text-cyan-300">
-                          <Layers className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {linkedTask.title}
-                            {sOrd && totalSeries ? ` · Part ${sOrd}/${totalSeries}` : ''}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-blue-700 dark:text-cyan-300">
+                            <Layers className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {linkedTask.title}
+                              {sOrd && totalSeries ? ` · S${sOrd}/${totalSeries}` : ''}
+                            </span>
                           </span>
-                        </span>
-                        {onOpenPlannerForTask && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap();
-                              closePeekImmediate();
-                              onOpenPlannerForTask(linkedTask.id);
-                            }}
-                            className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-cyan-300"
-                          >
-                            View Series
-                          </button>
+                          {onOpenPlannerForTask && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                closePeekImmediate();
+                                onOpenPlannerForTask(linkedTask.id);
+                              }}
+                              className="shrink-0 font-semibold text-blue-700 hover:underline dark:text-cyan-300"
+                            >
+                              Series Studio →
+                            </button>
+                          )}
+                        </div>
+                        {seriesPeers.length > 1 && (
+                          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
+                            {seriesPeers.map((peer, idx) => {
+                              const peerOrd = peer.seriesOrder ?? peer.seriesDayIndex ?? idx + 1;
+                              const isCurr = peer.id === peekSlot.id;
+                              const isPeerDone = Boolean(peer.isCompleted);
+                              return (
+                                <button
+                                  key={peer.id}
+                                  type="button"
+                                  onClick={() => {
+                                    haptics.tick();
+                                    closePeekImmediate();
+                                    onOpenPlannerForTask?.(linkedTask.id);
+                                  }}
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold transition-transform active:scale-95 ${
+                                    isCurr
+                                      ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
+                                      : isPeerDone
+                                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                        : 'ios-glass-control opacity-75'
+                                  }`}
+                                >
+                                  {isPeerDone ? '✓' : ''}S{peerOrd}
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
                     )}
@@ -4060,8 +4412,8 @@ export const TimetableView = memo(function TimetableView({
                   </div>
                 )}
 
-                {/* Primary Bottom Actions */}
-                <div className="mt-4 flex items-center gap-2">
+                {/* Primary Bottom Actions: Mark Done Primary + Live Focus + Edit Secondary */}
+                <div className="mt-4 flex flex-wrap items-center gap-2">
                   {onToggleSlotComplete && (
                     <button
                       type="button"
@@ -4071,23 +4423,37 @@ export const TimetableView = memo(function TimetableView({
                         if (!isSlotDone) emitWaterSplashAtElement(e.currentTarget);
                         onToggleSlotComplete(peekTarget.dateISO, peekSlot.id);
                       }}
-                      className={`tactile-press inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap ${
+                      className={`tactile-press inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap ${
                         isSlotDone
                           ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'ios-glass-control text-emerald-700 dark:text-emerald-300'
+                          : 'bg-blue-600 text-white shadow-lg shadow-blue-600/25 dark:bg-blue-500'
                       }`}
                     >
                       <Check className="h-4 w-4 stroke-[2.5]" />
-                      <span>{isSlotDone ? 'Completed' : 'Mark Done'}</span>
+                      <span>{isSlotDone ? 'Completed' : 'Mark Complete'}</span>
+                    </button>
+                  )}
+                  {onStartFocusSession && !isSlotDone && !school && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        closePeekImmediate();
+                        onStartFocusSession(peekSlot);
+                      }}
+                      className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-blue-700 dark:text-cyan-300"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Focus</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={upgradeToFullView}
-                    className="tactile-press inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-full bg-blue-600 px-4 text-xs font-semibold text-white shadow-lg shadow-blue-600/25 whitespace-nowrap dark:bg-blue-500"
+                    className="ios-glass-control tactile-press inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-[#07142B] whitespace-nowrap dark:text-white"
                   >
                     <PencilLine className="h-4 w-4" />
-                    <span>Open Full View</span>
+                    <span>Edit</span>
                   </button>
                 </div>
 

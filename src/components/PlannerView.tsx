@@ -18,6 +18,7 @@ import {
 import { CSSProperties, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IMPORTANCE_META,
+  SESSION_KIND_META,
   SUBJECT_GLASS_CARD,
   SUBJECT_META,
   SYLLABUS_UNITS,
@@ -25,14 +26,19 @@ import {
   formatSessionKindLabel,
   getSlotGlassClass,
   getSlotVisualMeta,
+  resolveSlotSessionKind,
 } from '../data/previewData';
 import {
+  AppearanceStudioConfig,
   CoreSubjectId,
   DayCompletionLog,
   FridayAnchor,
   FridayWeekMode,
   FridayWeekOverrides,
   MissedLessonItem,
+  SeriesRecurrencePattern,
+  SeriesTemplate,
+  SessionKind,
   SlotSuggestion,
   StudyChecklistItem,
   StudyTask,
@@ -52,9 +58,16 @@ import {
 import { haptics } from '../utils/haptics';
 import { computeSlotReward, computeTaskReward } from '../utils/progressionEngine';
 import { minutesToHHMM } from '../utils/schedulerEngine';
+import { evaluateSeriesMomentum, getSubjectMasteryTier } from '../utils/seriesAnalytics';
+import {
+  BUILTIN_SERIES_TEMPLATES,
+  applyTemplateVariables,
+  buildTemplateFromSeries,
+} from '../utils/seriesTemplates';
 import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes } from '../utils/timeUtils';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
+import { SeriesRing } from './SeriesSessionPrimitives';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 import {
   LinkedSlotTimelineEntry,
@@ -96,6 +109,14 @@ interface PlannerViewProps {
   onToggleUnitCovered: (unitId: string) => void;
   onOpenWeeklyFocusSuggest: () => void;
   onOpenFocusRush?: () => void;
+  studio?: AppearanceStudioConfig;
+  userTemplates?: SeriesTemplate[];
+  onSaveUserTemplate?: (template: SeriesTemplate) => void;
+  onDeleteUserTemplate?: (templateId: string) => void;
+  onPushUndo?: (label: string) => void;
+  onStartFocusSession?: (slot: TimetableSlot) => void;
+  onRebalanceWeek?: () => void;
+  onCreateWrapUpRescueSeries?: (task: StudyTask, unfinishedChecklist: StudyChecklistItem[]) => void;
 }
 
 type PlannerMode = 'queue' | 'units';
@@ -127,7 +148,7 @@ const SUBJECT_COMPLETE_RING: Record<SubjectId, { checked: string; unchecked: str
   },
 };
 
-const SESSION_DURATION_CHIPS = [30, 45, 60, 90, 120, 180];
+const SESSION_DURATION_CHIPS = [30, 45, 60, 90, 120, 180, 240, 300];
 const IMPORTANCE_ORDER: Record<TaskImportance, number> = {
   urgent: 0,
   high: 1,
@@ -331,6 +352,14 @@ export const PlannerView = memo(function PlannerView({
   onToggleUnitCovered,
   onOpenWeeklyFocusSuggest,
   onOpenFocusRush,
+  studio,
+  userTemplates = [],
+  onSaveUserTemplate,
+  onDeleteUserTemplate,
+  onPushUndo,
+  onStartFocusSession,
+  onRebalanceWeek,
+  onCreateWrapUpRescueSeries,
 }: PlannerViewProps) {
   const todayISO = getTodayISO();
 
@@ -365,6 +394,12 @@ export const PlannerView = memo(function PlannerView({
   const [newChecklistItems, setNewChecklistItems] = useState<StudyChecklistItem[]>([]);
   const [newNotes, setNewNotes] = useState('');
   const [newAutoBlock, setNewAutoBlock] = useState(true);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [tplVarChapter, setTplVarChapter] = useState('');
+  const [tplVarUnit, setTplVarUnit] = useState('');
+  const [tplVarClass, setTplVarClass] = useState('');
+  const [newCoverMix, setNewCoverMix] = useState<'recordings' | 'rec-rev' | 'full-cover'>('rec-rev');
+  const [newRecurrencePattern, setNewRecurrencePattern] = useState<SeriesRecurrencePattern>('none');
 
   const [inspectTaskId, setInspectTaskId] = useState<string | null>(null);
   const [inspectSlotId, setInspectSlotId] = useState<string | null>(null);
@@ -568,6 +603,8 @@ export const PlannerView = memo(function PlannerView({
       );
       const totalUnits = SYLLABUS_UNITS[subj].length;
       const coveredUnits = SYLLABUS_UNITS[subj].filter((u) => unitCoveredMap[u.id]).length;
+      const completedSeries = subTasks.filter((t) => t.status === 'completed').length;
+      const masteryTier = getSubjectMasteryTier(subj, completedSeries);
       return {
         subj,
         activeCount,
@@ -575,6 +612,7 @@ export const PlannerView = memo(function PlannerView({
         scheduledMins,
         coveredUnits,
         totalUnits,
+        masteryTier,
         totalLoadMins: investedMins + scheduledMins,
       };
     });
@@ -732,6 +770,12 @@ export const PlannerView = memo(function PlannerView({
     setNewChecklistItems([]);
     setNewNotes('');
     setNewAutoBlock(true);
+    setSelectedTemplateId('');
+    setTplVarChapter('');
+    setTplVarUnit(unitObj ? `${unitObj.code}: ${unitObj.title}` : '');
+    setTplVarClass('');
+    setNewCoverMix('rec-rev');
+    setNewRecurrencePattern('none');
     setCreateOpen(true);
   };
 
@@ -765,8 +809,16 @@ export const PlannerView = memo(function PlannerView({
   const handleCreateTask = (scheduleMode: 'none' | 'auto' | 'manual') => {
     if (!newTitle.trim()) return;
     haptics.success();
-    const targetHoursNum = Number(newTargetHours);
-    const clampedDays = Math.max(1, Math.min(21, Math.round(newPlannedDays) || 1));
+    const allTemplates = [...BUILTIN_SERIES_TEMPLATES, ...userTemplates];
+    const pickedTemplate = selectedTemplateId
+      ? allTemplates.find((tpl) => tpl.id === selectedTemplateId) ?? null
+      : null;
+
+    const clampedDays = pickedTemplate
+      ? Math.max(1, pickedTemplate.sessions.length)
+      : Math.max(1, Math.min(21, Math.round(newPlannedDays) || 1));
+    const targetHoursNum = parseFloat(newTargetHours);
+
     const created: StudyTask = {
       id: `${newKind === 'homework' ? 'hw' : newKind === 'missed' ? 'missed-s' : 'series'}-${Date.now()}`,
       title: newTitle.trim(),
@@ -783,44 +835,147 @@ export const PlannerView = memo(function PlannerView({
           : undefined,
       deadlineISO: newDeadlineISO || undefined,
       importance: newImportance,
-      checklist: newChecklistItems,
+      checklist:
+        pickedTemplate && pickedTemplate.backlog?.length && newChecklistItems.length === 0
+          ? pickedTemplate.backlog.map((txt, idx) => ({
+              id: `chk-${Date.now()}-${idx}`,
+              text: applyTemplateVariables(txt, {
+                chapter: tplVarChapter || newTitle.trim(),
+                unit: tplVarUnit || newTitle.trim(),
+                className: tplVarClass || newSourceClassTitle || SUBJECT_META[newSubject].name,
+              }),
+              done: false,
+            }))
+          : newChecklistItems,
       notes: newNotes.trim(),
       status: 'active',
       order: sortedTasks.length,
       createdAtISO: todayISO,
       autoBlockDefault: newAutoBlock,
+      recurrencePattern: newRecurrencePattern,
+      coverMixPreset: newKind === 'missed' ? newCoverMix : undefined,
     };
     onAddTask(created);
 
-    // Build initial blank connected Sessions so Series immediately has real unified Sessions ready
+    // Build initial blank connected Sessions (respecting Template, Mixed Cover Preset, and Uncapped Duration)
     const baseTs = Date.now();
-    const defaultEnd = minutesToHHMM(Math.min(1425, 18 * 60 + newSessionMins));
-    const createdSessions: TimetableSlot[] = Array.from({ length: clampedDays }, (_, i) => {
-      const ord = i + 1;
-      return {
-        id: `slot-s-${baseTs}-${ord}`,
-        day: 'Mon',
-        startTime: '18:00',
-        endTime: defaultEnd,
-        category: newKind === 'missed' ? 'class' : 'self-study',
-        sessionKind: newKind === 'missed' ? 'recording' : 'study',
-        subject: created.subject,
-        unitId: created.unitId,
-        taskKind: newKind === 'homework' ? 'homework' : newKind === 'missed' ? 'missed' : created.unitId ? 'unit-covering' : 'general',
-        title: clampedDays === 1 ? created.title : `${created.title} · S${ord}`,
-        subtitle: `Session ${ord}/${clampedDays}`,
-        autoBlock: created.autoBlockDefault,
-        mode: 'online',
-        travelBeforeMins: 0,
-        travelAfterMins: 0,
-        isUnscheduled: true,
-        plannedDurationMins: newSessionMins,
-        checklist: i === 0 && newChecklistItems.length > 0 ? newChecklistItems : undefined,
-        linkedTaskId: created.id,
-        seriesDayIndex: ord,
-        seriesOrder: ord,
+    const createdSessions: TimetableSlot[] = [];
+
+    if (pickedTemplate) {
+      const vars = {
+        chapter: tplVarChapter || created.title,
+        unit: tplVarUnit || created.title,
+        className: tplVarClass || newSourceClassTitle || SUBJECT_META[newSubject].name,
       };
-    });
+      pickedTemplate.sessions.forEach((spec, idx) => {
+        const ord = idx + 1;
+        const dur = Math.max(15, spec.durationMins || newSessionMins);
+        const endTotal = 18 * 60 + dur;
+        const kindMeta = SESSION_KIND_META[spec.sessionKind];
+        const depId =
+          typeof spec.dependsOnIndex === 'number' && createdSessions[spec.dependsOnIndex]
+            ? [createdSessions[spec.dependsOnIndex].id]
+            : undefined;
+        createdSessions.push({
+          id: `slot-s-${baseTs}-${ord}`,
+          day: 'Mon',
+          startTime: '18:00',
+          endTime: minutesToHHMM(endTotal % 1440),
+          category: kindMeta.category,
+          sessionKind: spec.sessionKind,
+          playbackSpeed: spec.sessionKind === 'recording' ? 1.25 : undefined,
+          subject: created.subject,
+          unitId: created.unitId,
+          taskKind:
+            newKind === 'homework'
+              ? 'homework'
+              : newKind === 'missed'
+                ? 'missed'
+                : created.unitId
+                  ? 'unit-covering'
+                  : 'general',
+          title: applyTemplateVariables(spec.titleSuffix, vars) || `${created.title} · S${ord}`,
+          subtitle: `Session ${ord}/${clampedDays}`,
+          autoBlock: created.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          isUnscheduled: true,
+          plannedDurationMins: dur,
+          checklist: spec.checklist?.length
+            ? spec.checklist.map((txt, cIdx) => ({
+                id: `chk-${baseTs}-${ord}-${cIdx}`,
+                text: applyTemplateVariables(txt, vars),
+                done: false,
+              }))
+            : undefined,
+          linkedTaskId: created.id,
+          seriesDayIndex: ord,
+          seriesOrder: ord,
+          dependsOn: depId,
+          allowOvernight: endTotal > 1440,
+        });
+      });
+    } else {
+      for (let i = 0; i < clampedDays; i++) {
+        const ord = i + 1;
+        let sessionKind: SessionKind = 'study';
+        if (newKind === 'missed') {
+          if (newCoverMix === 'recordings') sessionKind = 'recording';
+          else if (newCoverMix === 'rec-rev') {
+            sessionKind = i % 2 === 0 ? 'recording' : 'revision';
+          } else {
+            const cycle: SessionKind[] = ['recording', 'revision', 'questions'];
+            sessionKind = cycle[i % 3];
+          }
+        }
+        const kindMeta = SESSION_KIND_META[sessionKind];
+        const dur =
+          sessionKind === 'revision' && newKind === 'missed' && newCoverMix !== 'recordings'
+            ? Math.min(newSessionMins, 45)
+            : newSessionMins;
+        const endTotal = 18 * 60 + dur;
+        createdSessions.push({
+          id: `slot-s-${baseTs}-${ord}`,
+          day: 'Mon',
+          startTime: '18:00',
+          endTime: minutesToHHMM(endTotal % 1440),
+          category: kindMeta.category,
+          sessionKind,
+          playbackSpeed: sessionKind === 'recording' ? 1.25 : undefined,
+          subject: created.subject,
+          unitId: created.unitId,
+          taskKind:
+            newKind === 'homework'
+              ? 'homework'
+              : newKind === 'missed'
+                ? 'missed'
+                : created.unitId
+                  ? 'unit-covering'
+                  : 'general',
+          title:
+            clampedDays === 1
+              ? created.title
+              : newKind === 'missed' && newCoverMix !== 'recordings'
+                ? `${created.title} · ${kindMeta.short}`
+                : `${created.title} · S${ord}`,
+          subtitle: `Session ${ord}/${clampedDays}`,
+          autoBlock: created.autoBlockDefault,
+          mode: 'online',
+          travelBeforeMins: 0,
+          travelAfterMins: 0,
+          isUnscheduled: true,
+          plannedDurationMins: dur,
+          checklist: i === 0 && newChecklistItems.length > 0 ? newChecklistItems : undefined,
+          linkedTaskId: created.id,
+          seriesDayIndex: ord,
+          seriesOrder: ord,
+          dependsOn: i > 0 ? [`slot-s-${baseTs}-${ord - 1}`] : undefined,
+          allowOvernight: endTotal > 1440,
+        });
+      }
+    }
+
     if (onAddSlot) {
       createdSessions.forEach((sess) => onAddSlot(sess));
     }
@@ -951,7 +1106,22 @@ export const PlannerView = memo(function PlannerView({
             className="min-w-[180px]"
           />
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onRebalanceWeek && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  onRebalanceWeek();
+                }}
+                title="Smoothly rebalance open study sessions across free week gaps"
+                className="ios-glass-control tactile-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Rebalance Week</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -1075,6 +1245,11 @@ export const PlannerView = memo(function PlannerView({
                       ? `+${formatDuration(item.scheduledMins)} booked`
                       : `${item.activeCount} active tasks`}
                   </p>
+                  {item.masteryTier.tier > 0 && (
+                    <p className="mt-0.5 truncate text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                      🏅 {item.masteryTier.title}
+                    </p>
+                  )}
                 </div>
 
                 <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/40 dark:bg-sky-300/15">
@@ -1631,6 +1806,12 @@ export const PlannerView = memo(function PlannerView({
                 const taskReward = computeTaskReward(task, {
                   alreadySlotRewarded: completedLinkedTaskIds.has(task.id),
                 });
+                const momentum = evaluateSeriesMomentum({
+                  task,
+                  sessions: st.linkedSlots,
+                  dailyLogs,
+                  todayISO,
+                });
 
                 return (
                   <div
@@ -1696,77 +1877,74 @@ export const PlannerView = memo(function PlannerView({
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                          <span className={`font-semibold ${subj.text}`}>{subj.name}</span>
-                          <span className="opacity-40">·</span>
-                          <span className="font-semibold text-[#0B234A]/80 dark:text-sky-100/85">
-                            {task.kind === 'homework'
-                              ? task.sourceClassTitle
-                                ? `Homework (${task.sourceClassTitle})`
-                                : 'Homework'
-                              : task.kind === 'missed'
-                                ? 'Missed'
-                                : task.kind === 'paper-review'
-                                  ? 'Paper Review'
-                                  : 'Unit Covering'}
-                          </span>
-                          {unit && (
-                            <>
+                        <div className="flex items-start gap-3">
+                          <SeriesRing
+                            size={44}
+                            mini
+                            ringStyle={task.ringStyle ?? studio?.defaultRingStyle ?? 'donut'}
+                            sessionPct={momentum.sessionPct}
+                            checklistPct={momentum.checklistPct}
+                            completedSessions={momentum.completedSessions}
+                            totalSessions={momentum.totalSessions}
+                            accentHex={task.colorTheme || subj.accentHex}
+                          />
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                              <span className={`font-semibold ${subj.text}`}>{subj.name}</span>
                               <span className="opacity-40">·</span>
-                              <span className="font-medium text-[#0B234A]/80 dark:text-sky-100/85">
-                                {unit.code}
+                              <span className={`rounded-full border px-1.5 py-0 text-[9.5px] font-bold ${momentum.rarityColorClass}`}>
+                                {momentum.rarity}
                               </span>
-                            </>
-                          )}
-                          <span className="opacity-40">·</span>
-                          <span className={`font-semibold ${imp.text}`}>{imp.short}</span>
-                          {(() => {
-                            const plannedDaysCount = Math.max(
-                              1,
-                              task.plannedDays ?? 1,
-                              totalPlanSessions,
-                            );
-                            if (plannedDaysCount <= 1 && totalPlanSessions === 0) return null;
-                            return (
-                              <>
-                                <span className="opacity-40">·</span>
+                              {momentum.tMinusLabel && (
                                 <span
-                                  className={`tabular-nums font-bold ${
-                                    st.completedCount >= plannedDaysCount && totalPlanSessions > 0
-                                      ? 'text-emerald-700 dark:text-emerald-300'
-                                      : 'text-blue-700 dark:text-cyan-300'
+                                  className={`rounded-full px-1.5 py-0 text-[9.5px] font-bold ${
+                                    momentum.tMinusTone === 'red'
+                                      ? 'bg-rose-500/20 text-rose-700 dark:text-rose-200'
+                                      : momentum.tMinusTone === 'amber'
+                                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-200'
+                                        : 'bg-blue-500/15 text-blue-700 dark:text-cyan-200'
                                   }`}
                                 >
-                                  {st.completedCount}/{plannedDaysCount}{' '}
-                                  {plannedDaysCount === 1 ? 'Session' : 'Sessions'}
+                                  {momentum.tMinusLabel}
                                 </span>
-                              </>
-                            );
-                          })()}
-                          {deadlineLabel && (
-                            <>
-                              <span className="opacity-40">·</span>
-                              <span className="tabular-nums font-medium text-orange-600 dark:text-orange-300">
-                                {deadlineLabel}
-                              </span>
-                            </>
-                          )}
-                          {st.nextUpcomingSlot && (
-                            <>
-                              <span className="opacity-40">·</span>
-                              <span className="tabular-nums text-blue-700 dark:text-cyan-300">
-                                Next: {st.nextUpcomingSlot.specificDateISO
-                                  ? formatShortDateISO(st.nextUpcomingSlot.specificDateISO)
-                                  : st.nextUpcomingSlot.day}{' '}
-                                {formatTime12h(st.nextUpcomingSlot.startTime)}
-                              </span>
-                            </>
-                          )}
-                        </div>
+                              )}
+                              {momentum.streakCount > 1 && (
+                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                                  🔥 {momentum.streakCount} in a row
+                                </span>
+                              )}
+                              <span className={`font-semibold ${imp.text}`}>{imp.short}</span>
+                            </div>
 
-                        <p className="mt-1 text-base font-bold tracking-tight text-[#07142B] dark:text-white sm:text-lg">
-                          {task.title}
-                        </p>
+                            <p className="mt-1 flex items-center gap-1.5 text-base font-bold tracking-tight text-[#07142B] dark:text-white sm:text-lg">
+                              {task.iconEmoji && <span>{task.iconEmoji}</span>}
+                              <span className="truncate">{task.title}</span>
+                            </p>
+
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+                              <span className="tabular-nums font-bold text-blue-700 dark:text-cyan-300">
+                                S{Math.min(momentum.totalSessions, st.completedCount + (st.completedCount < momentum.totalSessions ? 1 : 0))}/{momentum.totalSessions}
+                              </span>
+                              <span>·</span>
+                              <span>{momentum.paceLabel}</span>
+                              {unit && (
+                                <>
+                                  <span>·</span>
+                                  <span>{unit.code}</span>
+                                </>
+                              )}
+                              {deadlineLabel && (
+                                <>
+                                  <span>·</span>
+                                  <span className="tabular-nums text-orange-600 dark:text-orange-300">
+                                    {deadlineLabel}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
 
                         {/* Connected Sessions Progress Bar + Clean Session Strip */}
                         {(() => {
@@ -2038,6 +2216,91 @@ export const PlannerView = memo(function PlannerView({
         </div>
 
         <div className="mt-3.5 space-y-3.5">
+          {/* Templates & Cadence Library (#3) */}
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Start From Template (Optional)
+              </label>
+              {selectedTemplateId && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTemplateId('')}
+                  className="text-[11px] font-semibold text-blue-700 dark:text-cyan-300"
+                >
+                  Clear Template
+                </button>
+              )}
+            </div>
+            <div className="mt-1.5 flex snap-x gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {[...BUILTIN_SERIES_TEMPLATES, ...userTemplates].map((tpl) => {
+                const active = selectedTemplateId === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`flex shrink-0 snap-start items-center gap-1 rounded-2xl border px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-blue-500 bg-blue-600 text-white'
+                        : 'ios-glass-control text-[#07142B] dark:text-sky-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        setSelectedTemplateId(active ? '' : tpl.id);
+                        if (!active) {
+                          setNewPlannedDays(tpl.sessions.length);
+                          setNewSessionMins(tpl.defaultSessionMins);
+                          if (!newTitle.trim()) setNewTitle(tpl.name);
+                        }
+                      }}
+                      className="text-left whitespace-nowrap"
+                    >
+                      {tpl.isBuiltIn ? '⚡' : '⭐'} {tpl.name} ({tpl.sessions.length})
+                    </button>
+                    {!tpl.isBuiltIn && onDeleteUserTemplate && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteUserTemplate(tpl.id)}
+                        aria-label={`Delete ${tpl.name}`}
+                        className="ml-1 opacity-75 hover:opacity-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {selectedTemplateId && (
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <input
+                  type="text"
+                  value={tplVarChapter}
+                  onChange={(e) => setTplVarChapter(e.target.value)}
+                  placeholder="{chapter}"
+                  className="ios-glass-control min-h-[34px] rounded-full px-3 text-[11px] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={tplVarUnit}
+                  onChange={(e) => setTplVarUnit(e.target.value)}
+                  placeholder="{unit}"
+                  className="ios-glass-control min-h-[34px] rounded-full px-3 text-[11px] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={tplVarClass}
+                  onChange={(e) => setTplVarClass(e.target.value)}
+                  placeholder="{class}"
+                  className="ios-glass-control min-h-[34px] rounded-full px-3 text-[11px] focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
               Series Name
@@ -2046,8 +2309,8 @@ export const PlannerView = memo(function PlannerView({
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g., physics class homework, Unit 4 Genetics, Wave Mechanics..."
-              className="ios-glass-control mt-1 min-h-[46px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
+              placeholder="e.g., Chem Organic Cover, Unit 4 Genetics..."
+              className="ios-glass-control mt-1 min-h-[44px] w-full rounded-full px-4 text-sm font-medium placeholder:text-[#0B234A]/45 focus:outline-none dark:placeholder:text-sky-200/45"
             />
           </div>
 
@@ -2068,7 +2331,7 @@ export const PlannerView = memo(function PlannerView({
                       setNewSubject(subj);
                       setNewUnitId('');
                     }}
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
+                    className={`min-h-[36px] rounded-full text-xs font-semibold transition-colors duration-150 whitespace-nowrap ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : meta.text
@@ -2090,7 +2353,7 @@ export const PlannerView = memo(function PlannerView({
                 [
                   { id: 'task', label: 'Unit Covering' },
                   { id: 'homework', label: 'Homework' },
-                  { id: 'missed', label: 'Missed' },
+                  { id: 'missed', label: 'Missed Cover' },
                 ] as const
               ).map((opt) => {
                 const active = newKind === opt.id;
@@ -2122,6 +2385,40 @@ export const PlannerView = memo(function PlannerView({
               })}
             </div>
           </div>
+
+          {/* Chemistry Mixed-Mode Cover Series Preset */}
+          {newKind === 'missed' && !selectedTemplateId && (
+            <div>
+              <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Missed Cover Session Mix
+              </label>
+              <div className="ios-glass-control mt-1 grid grid-cols-3 gap-1 rounded-full p-1">
+                {(
+                  [
+                    { id: 'recordings', label: 'Recordings Only' },
+                    { id: 'rec-rev', label: 'Rec + Revision' },
+                    { id: 'full-cover', label: 'Rec → Rev → Qs' },
+                  ] as const
+                ).map((mix) => (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    onClick={() => {
+                      haptics.tick();
+                      setNewCoverMix(mix.id);
+                    }}
+                    className={`min-h-[34px] rounded-full text-[11px] font-semibold transition-colors ${
+                      newCoverMix === mix.id
+                        ? 'bg-orange-500 text-white shadow-sm'
+                        : 'text-[#0B234A]/75 dark:text-sky-200/80'
+                    }`}
+                  >
+                    {mix.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {newKind === 'homework' && classOptions.length > 0 ? (
             <div>
@@ -2313,25 +2610,42 @@ export const PlannerView = memo(function PlannerView({
             </div>
           </div>
 
-          {/* Session Length & Priority */}
+          {/* Session Length (Uncapped) & Priority */}
           <div>
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                Time per Day
+                Time per Session (No Cap)
               </label>
-              {(() => {
-                const est = computeTaskReward({
-                  defaultSessionMins: newSessionMins,
-                  importance: newImportance,
-                });
-                return (
-                  <span className="tabular-nums text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                    +{est.xp} XP wrap-up
-                  </span>
-                );
-              })()}
+              <div className="flex items-center gap-1.5 text-xs font-bold">
+                <input
+                  type="number"
+                  min={0}
+                  value={Math.floor(newSessionMins / 60)}
+                  onChange={(e) => {
+                    const h = Math.max(0, Math.round(Number(e.target.value) || 0));
+                    setNewSessionMins(Math.max(15, h * 60 + (newSessionMins % 60)));
+                  }}
+                  aria-label="Hours per session"
+                  className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2 text-center text-xs focus:outline-none"
+                />
+                <span>h</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={15}
+                  value={newSessionMins % 60}
+                  onChange={(e) => {
+                    const m = Math.max(0, Math.min(59, Math.round(Number(e.target.value) || 0)));
+                    setNewSessionMins(Math.max(15, Math.floor(newSessionMins / 60) * 60 + m));
+                  }}
+                  aria-label="Minutes per session"
+                  className="ios-glass-control tabular-nums min-h-[32px] w-14 rounded-full px-2 text-center text-xs focus:outline-none"
+                />
+                <span>m</span>
+              </div>
             </div>
-            <div className="ios-glass-control relative mt-1.5 grid grid-cols-6 gap-1 rounded-full p-1">
+            <div className="ios-glass-control relative mt-1.5 grid grid-cols-4 gap-1 rounded-2xl p-1 sm:grid-cols-8">
               {SESSION_DURATION_CHIPS.map((m) => {
                 const active = newSessionMins === m;
                 return (
@@ -2342,7 +2656,7 @@ export const PlannerView = memo(function PlannerView({
                       haptics.tick();
                       setNewSessionMins(m);
                     }}
-                    className={`tabular-nums min-h-[34px] rounded-full text-[11px] font-semibold transition-colors duration-150 ${
+                    className={`tabular-nums min-h-[32px] rounded-full text-[11px] font-semibold transition-colors duration-150 ${
                       active
                         ? 'bg-blue-600 text-white shadow-sm dark:bg-blue-500'
                         : 'text-[#0B234A]/75 dark:text-sky-200/80'
@@ -2352,6 +2666,42 @@ export const PlannerView = memo(function PlannerView({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Recurring Series Cadence (#4) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Recurring Cadence
+              </label>
+              <select
+                value={newRecurrencePattern}
+                onChange={(e) =>
+                  setNewRecurrencePattern(e.target.value as SeriesRecurrencePattern)
+                }
+                className="ios-glass-control mt-1 min-h-[38px] w-full rounded-full px-3 text-xs font-semibold"
+              >
+                <option value="none">One-off</option>
+                <option value="weekly">Repeat Weekly</option>
+                <option value="biweekly">Repeat Biweekly</option>
+                <option value="week-a">Week A (Bio+Chem)</option>
+                <option value="week-b">Week B (Chem-Only)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                Target Hours (Optional)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                value={newTargetHours}
+                onChange={(e) => setNewTargetHours(e.target.value)}
+                placeholder="e.g., 6"
+                className="ios-glass-control tabular-nums mt-1 min-h-[38px] w-full rounded-full px-3 text-xs font-semibold focus:outline-none"
+              />
             </div>
           </div>
 
@@ -2548,6 +2898,18 @@ export const PlannerView = memo(function PlannerView({
         onDeleteLinkedSlot={onDeleteLinkedSlot}
         onToggleUnitCovered={onToggleUnitCovered}
         onOpenFocusRush={onOpenFocusRush}
+        studio={studio}
+        dailyLogs={dailyLogs}
+        onPushUndo={onPushUndo}
+        onStartFocusSession={onStartFocusSession}
+        onSaveAsTemplate={
+          onSaveUserTemplate
+            ? (targetTask, targetSessions) => {
+                onSaveUserTemplate(buildTemplateFromSeries(targetTask, targetSessions));
+              }
+            : undefined
+        }
+        onCreateWrapUpRescueSeries={onCreateWrapUpRescueSeries}
       />
 
       {/* Standalone Queued Session Detail Sheet */}

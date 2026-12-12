@@ -442,6 +442,17 @@ export const DEFAULT_STUDIO_CONFIG: AppearanceStudioConfig = {
   customOrb1Hex: '#2563EB',
   customOrb2Hex: '#22D3EE',
   customRimHex: '#38BDF8',
+  sessionDensity: 'comfortable',
+  showBreakIntervals: true,
+  showTransitBuffers: true,
+  showSeriesRailOnBlocks: true,
+  showAutoLockBadge: true,
+  showChecklistBarOnBlocks: true,
+  showGhostDeadlineSlots: true,
+  defaultRingStyle: 'donut',
+  defaultChecklistStyle: 'circle',
+  defaultCheckedTreatment: 'strike',
+  kindIcons: {},
 };
 
 export function createDefaultProgressionState(): ProgressionState {
@@ -473,6 +484,8 @@ export function createDefaultProgressionState(): ProgressionState {
     ownedCrestFrames: { none: true },
     pardonScrollCharges: 0,
     hourglassCharges: 0,
+    redemptionAttempts: 0,
+    redemptionWins: 0,
     history: [],
   };
 }

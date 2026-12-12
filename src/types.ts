@@ -63,7 +63,43 @@ export interface ClassPreset {
 
 export type RegularSlotKind = 'general' | 'unit-covering' | 'homework' | 'missed';
 
-export type SessionKind = 'live' | 'recording' | 'discussion' | 'study' | 'questions';
+export type SessionKind = 'live' | 'recording' | 'discussion' | 'study' | 'revision' | 'questions';
+
+export type SeriesRingStyle = 'donut' | 'segmented' | 'bar' | 'ticks';
+export type SeriesChecklistStyle = 'circle' | 'square' | 'star' | 'habit-ring';
+export type CheckedItemTreatment = 'strike' | 'dim' | 'move-done';
+export type SessionDensityMode = 'compact' | 'comfortable' | 'detailed';
+export type SeriesRecurrencePattern = 'none' | 'weekly' | 'biweekly' | 'week-a' | 'week-b';
+export type SeriesRarity = 'Common' | 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
+
+export interface UndoEntry {
+  id: string;
+  label: string;
+  timestampMs: number;
+  slots: TimetableSlot[];
+  tasks: StudyTask[];
+  missedItems: MissedLessonItem[];
+  unitCoveredMap: Record<string, boolean>;
+}
+
+export interface SeriesTemplateSessionSpec {
+  titleSuffix: string;
+  sessionKind: SessionKind;
+  durationMins: number;
+  dependsOnIndex?: number; // 0-based index inside template
+  checklist?: string[];
+}
+
+export interface SeriesTemplate {
+  id: string;
+  name: string;
+  description: string;
+  isBuiltIn?: boolean;
+  subject?: SubjectId;
+  defaultSessionMins: number;
+  sessions: SeriesTemplateSessionSpec[];
+  backlog?: string[];
+}
 
 export interface TimetableSlot {
   id: string;
@@ -107,6 +143,12 @@ export interface TimetableSlot {
   isRescueSlot?: boolean;       // 1-time recovery slot created from missed check-in
   rescueSourceKey?: string;     // `${originDateISO}::${originSlotId}`
   rescheduleLocked?: boolean;   // True if failed or locked after rescue
+  dependsOn?: string[];         // Session IDs required before this session
+  metadataLocked?: boolean;     // Skip Series metadata sync overrides when true
+  iconOverride?: string;        // Custom emoji/icon glyph override
+  accentColorOverride?: string; // Custom hex accent color override
+  allowOvernight?: boolean;     // Allow crossing 12:00 AM midnight cleanly
+  doubleOrNothing?: boolean;    // Opt-in +40 / -100 XP risk rescue
 }
 
 export interface DayCompletionLog {
@@ -166,6 +208,19 @@ export interface StudyTask {
   order: number;
   createdAtISO: string;
   autoBlockDefault: boolean;
+  iconEmoji?: string;
+  tagline?: string;
+  colorTheme?: string;
+  ringStyle?: SeriesRingStyle;
+  checklistStyle?: SeriesChecklistStyle;
+  checkedTreatment?: CheckedItemTreatment;
+  recurrencePattern?: SeriesRecurrencePattern;
+  parentSeriesId?: string;
+  occurrenceIndex?: number;
+  lastClonedISO?: string;
+  seriesStreakCount?: number;
+  postMortemHandled?: boolean;
+  coverMixPreset?: 'recordings' | 'rec-rev' | 'full-cover';
 }
 
 export interface MissedLessonItem {
@@ -307,6 +362,17 @@ export interface AppearanceStudioConfig {
   customOrb1Hex: string;
   customOrb2Hex: string;
   customRimHex: string;
+  sessionDensity?: SessionDensityMode;
+  showBreakIntervals?: boolean;
+  showTransitBuffers?: boolean;
+  showSeriesRailOnBlocks?: boolean;
+  showAutoLockBadge?: boolean;
+  showChecklistBarOnBlocks?: boolean;
+  showGhostDeadlineSlots?: boolean;
+  defaultRingStyle?: SeriesRingStyle;
+  defaultChecklistStyle?: SeriesChecklistStyle;
+  defaultCheckedTreatment?: CheckedItemTreatment;
+  kindIcons?: Partial<Record<SessionKind, string>>;
 }
 
 export type SlotCheckInOutcome =
@@ -365,5 +431,7 @@ export interface ProgressionState {
   pardonScrollCharges?: number;
   hourglassCharges?: number;
   excusedDateISOs?: string[];
+  redemptionAttempts?: number;
+  redemptionWins?: number;
   history: ProgressLogEntry[];
 }

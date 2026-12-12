@@ -8,6 +8,7 @@ import {
   MissedLessonItem,
   PaperEntry,
   ProgressionState,
+  SeriesTemplate,
   SessionKind,
   StudyTask,
   TimetableSlot,
@@ -41,6 +42,7 @@ const KEYS = {
   studio: 'thisweek_studio_v320',
   legacyRevCleanedV501: 'thisweek_legacy_rev_cleaned_v501',
   unifiedSessionsV503: 'thisweek_unified_sessions_v503',
+  seriesTemplates: 'thisweek_series_templates_v599',
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -619,11 +621,20 @@ export function loadStudioConfig(): AppearanceStudioConfig {
   return {
     ...DEFAULT_STUDIO_CONFIG,
     ...stored,
+    kindIcons: { ...(DEFAULT_STUDIO_CONFIG.kindIcons ?? {}), ...(stored.kindIcons ?? {}) },
   };
 }
 
 export function saveStudioConfig(studio: AppearanceStudioConfig): void {
   safeWrite(KEYS.studio, studio);
+}
+
+export function loadSeriesTemplates(): SeriesTemplate[] {
+  return safeRead<SeriesTemplate[]>(KEYS.seriesTemplates, []);
+}
+
+export function saveSeriesTemplates(templates: SeriesTemplate[]): void {
+  safeWrite(KEYS.seriesTemplates, templates);
 }
 
 export interface ThisWeekBackupData {
@@ -640,6 +651,7 @@ export interface ThisWeekBackupData {
   calmBackdrop: boolean;
   progression?: ProgressionState;
   studio?: AppearanceStudioConfig;
+  seriesTemplates?: SeriesTemplate[];
 }
 
 export interface ThisWeekBackupBundle {
@@ -668,6 +680,7 @@ export function buildVaultSnapshot(custom?: Partial<ThisWeekBackupData>): ThisWe
       calmBackdrop: custom?.calmBackdrop ?? loadCalmBackdrop(),
       progression: custom?.progression ?? loadProgressionState(),
       studio: custom?.studio ?? loadStudioConfig(),
+      seriesTemplates: custom?.seriesTemplates ?? loadSeriesTemplates(),
     },
   };
 }
@@ -755,6 +768,7 @@ export function parseVaultBundleWithReport(rawJson: string): ParsedVaultReport |
           d.studio && typeof d.studio === 'object'
             ? { ...DEFAULT_STUDIO_CONFIG, ...d.studio }
             : DEFAULT_STUDIO_CONFIG,
+        seriesTemplates: Array.isArray(d.seriesTemplates) ? d.seriesTemplates : [],
       },
     };
     return {
@@ -792,6 +806,7 @@ export function applyVaultBundle(bundle: ThisWeekBackupBundle): void {
   saveCalmBackdrop(data.calmBackdrop);
   if (data.progression) saveProgressionState(data.progression);
   if (data.studio) saveStudioConfig(data.studio);
+  if (Array.isArray(data.seriesTemplates)) saveSeriesTemplates(data.seriesTemplates);
 }
 
 export function importVaultJson(rawJson: string): ThisWeekBackupBundle | null {

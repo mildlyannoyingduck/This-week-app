@@ -113,9 +113,11 @@ export function buildAutoPlanForDay(options: {
 
   const activeDaySlots = slots
     .filter((s) => {
+      if (s.isUnscheduled) return false;
       const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
       return sDay === day && isSlotActiveOnDate(s, resolver, targetDateISO);
     })
+    .map((s) => (s.specificDateISO ? { ...s, day } : s))
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   const pure = computeDatePureMinutes(targetDateISO, slots, dailyLogs, papers, resolver);
@@ -239,7 +241,7 @@ export function buildAutoPlanForDay(options: {
             ? 'Saved missed catch-up series'
             : 'Open active series in Planner',
       source: 'task',
-      preferredDurationMins: Math.min(120, Math.max(45, t.defaultSessionMins || 60)),
+      preferredDurationMins: Math.max(15, t.defaultSessionMins || 60),
       unitId: t.unitId,
       linkedTaskId: t.id,
       priority:
@@ -261,7 +263,7 @@ export function buildAutoPlanForDay(options: {
       subtitle: 'Pending Missed queue item',
       reason: 'Clears Missed backlog before lock',
       source: 'missed',
-      preferredDurationMins: Math.min(90, Math.max(45, m.estimatedMins || 60)),
+      preferredDurationMins: Math.max(15, m.estimatedMins || 60),
       linkedMissedId: m.id,
       priority: 15 + IMPORTANCE_SCORE[m.importance] * 10 + subjectRankBonus[m.subject],
     });

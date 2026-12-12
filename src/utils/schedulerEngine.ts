@@ -26,7 +26,13 @@ import {
   parseISODateLocal,
   WeekDayInfo,
 } from './dateUtils';
-import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, toMinutes } from './timeUtils';
+import {
+  formatDuration,
+  formatTime12h,
+  getEffectiveDurationMinutes,
+  toExtendedEndMinutes,
+  toMinutes,
+} from './timeUtils';
 
 export type FridayWeekResolver =
   | FridayWeekMode
@@ -166,18 +172,24 @@ export function getActiveSlotsForWeek(
 }
 
 export function minutesToHHMM(totalMins: number): string {
-  const clamped = Math.max(0, Math.min(1440, Math.round(totalMins)));
-  if (clamped >= 1440) return '00:00';
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
+  const wrapped = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 function getEffectiveEndMin(slot: TimetableSlot): number {
-  const s = toMinutes(slot.startTime);
-  let e = toMinutes(slot.endTime);
-  if (slot.endTime === '00:00' && s > 0) e = 1440;
-  return Math.max(s, e);
+  return toExtendedEndMinutes(slot.startTime, slot.endTime);
+}
+
+export function getPreviousDayOfWeek(day: DayOfWeek): DayOfWeek {
+  const idx = DAYS_ORDER.indexOf(day);
+  return DAYS_ORDER[(idx + 6) % 7];
+}
+
+export function getNextDayOfWeek(day: DayOfWeek): DayOfWeek {
+  const idx = DAYS_ORDER.indexOf(day);
+  return DAYS_ORDER[(idx + 1) % 7];
 }
 
 export function computePhysicalTravelVisuals(
@@ -185,7 +197,13 @@ export function computePhysicalTravelVisuals(
   day: DayOfWeek,
 ): Record<string, SlotTravelVisual> {
   const physicalSlots = slots
-    .filter((s) => !s.isUnscheduled && s.day === day && s.mode === 'physical')
+    .filter((s) => {
+      if (s.isUnscheduled) return false;
+      const effectiveDay = s.specificDateISO
+        ? getDayOfWeek(parseISODateLocal(s.specificDateISO))
+        : s.day;
+      return effectiveDay === day && s.mode === 'physical';
+    })
     .sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
 
   const visuals: Record<string, SlotTravelVisual> = {};
@@ -196,10 +214,10 @@ export function computePhysicalTravelVisuals(
     const next = i < physicalSlots.length - 1 ? physicalSlots[i + 1] : null;
 
     const currStart = toMinutes(curr.startTime);
-    const currEnd = getEffectiveEndMin(curr);
+    const currEnd = Math.min(1440, getEffectiveEndMin(curr));
 
     const chainedFromPrev =
-      prev !== null && currStart - getEffectiveEndMin(prev) <= 120;
+      prev !== null && currStart - Math.min(1440, getEffectiveEndMin(prev)) <= 120;
     const chainedToNext =
       next !== null && toMinutes(next.startTime) - currEnd <= 120;
 
@@ -222,14 +240,41 @@ export function getDayBusyIntervals(
   slots: TimetableSlot[],
   day: DayOfWeek,
   extraBusy: BusyInterval[] = [],
+  prevDaySlots?: TimetableSlot[],
 ): BusyInterval[] {
-  const daySlots = slots.filter((s) => !s.isUnscheduled && s.day === day);
+  const daySlots = slots.filter((s) => {
+    if (s.isUnscheduled) return false;
+    const effectiveDay = s.specificDateISO
+      ? getDayOfWeek(parseISODateLocal(s.specificDateISO))
+      : s.day;
+    return effectiveDay === day;
+  });
   const travelVisuals = computePhysicalTravelVisuals(slots, day);
   const raw: BusyInterval[] = [...extraBusy];
 
+  // Include overnight carryover intervals spilling from previous day past 00:00
+  const prevDay = getPreviousDayOfWeek(day);
+  const overnightSources = prevDaySlots ?? slots;
+  for (const ps of overnightSources) {
+    if (ps.isUnscheduled) continue;
+    const pDay = ps.specificDateISO
+      ? getDayOfWeek(parseISODateLocal(ps.specificDateISO))
+      : ps.day;
+    if (pDay !== prevDay) continue;
+    const pEnd = getEffectiveEndMin(ps);
+    if (pEnd > 1440) {
+      raw.push({
+        startMin: 0,
+        endMin: Math.min(1440, pEnd - 1440),
+        kind: 'slot',
+        slotId: ps.id,
+      });
+    }
+  }
+
   for (const slot of daySlots) {
     const startMin = toMinutes(slot.startTime);
-    const endMin = getEffectiveEndMin(slot);
+    const endMin = Math.min(1440, getEffectiveEndMin(slot));
     raw.push({ startMin, endMin, kind: 'slot', slotId: slot.id });
 
     const tv = travelVisuals[slot.id];
@@ -298,33 +343,47 @@ interface DayCandidate {
 
 function findDayCandidates(options: {
   slots: TimetableSlot[];
+  prevDaySlots?: TimetableSlot[];
+  nextDaySlots?: TimetableSlot[];
   day: DayOfWeek;
   durationMins: number;
   pref: TimePreference;
   minStartAfterMin?: number;
   extraBusy?: BusyInterval[];
+  nextDayExtraBusy?: BusyInterval[];
   importance?: TaskImportance;
   offsetFromToday?: number;
   daysUntilDeadline?: number | null;
+  allowOvernight?: boolean;
 }): DayCandidate[] {
   const {
     slots,
+    prevDaySlots,
+    nextDaySlots,
     day,
     durationMins,
     pref,
     minStartAfterMin = 0,
     extraBusy = [],
+    nextDayExtraBusy = [],
     importance = 'medium',
     offsetFromToday = 0,
     daysUntilDeadline = null,
+    allowOvernight = false,
   } = options;
 
-  const busy = getDayBusyIntervals(slots, day, extraBusy);
+  const busy = getDayBusyIntervals(slots, day, extraBusy, prevDaySlots);
   const ranges = getSearchRanges(pref);
 
-  const daySlots = slots.filter((s) => !s.isUnscheduled && s.day === day);
+  const daySlots = slots.filter((s) => {
+    if (s.isUnscheduled) return false;
+    const effectiveDay = s.specificDateISO
+      ? getDayOfWeek(parseISODateLocal(s.specificDateISO))
+      : s.day;
+    return effectiveDay === day;
+  });
   const dayLoadMins = daySlots.reduce(
-    (acc, s) => acc + (getEffectiveEndMin(s) - toMinutes(s.startTime)),
+    (acc, s) => acc + Math.max(0, Math.min(1440, getEffectiveEndMin(s)) - toMinutes(s.startTime)),
     0,
   );
 
@@ -338,9 +397,22 @@ function findDayCandidates(options: {
   const candidates: DayCandidate[] = [];
   const seenStarts = new Set<number>();
 
+  // If overnight is allowed, find the earliest busy block on D+1 to see how far past midnight is clear
+  let overnightCeiling = 1440;
+  if (allowOvernight) {
+    const nextDay = getNextDayOfWeek(day);
+    const nextBusy = getDayBusyIntervals(nextDaySlots ?? slots, nextDay, nextDayExtraBusy, daySlots);
+    const firstNextBusy = nextBusy.find((b) => b.endMin > 0);
+    const earliestNextBusyMin = firstNextBusy
+      ? Math.max(0, firstNextBusy.startMin - 15)
+      : 6 * 60;
+    overnightCeiling = 1440 + Math.min(8 * 60, earliestNextBusyMin);
+  }
+
   for (const range of ranges) {
     const searchMin = Math.max(range.min, minStartAfterMin);
-    const searchMax = range.max;
+    const searchMax =
+      allowOvernight && range.max === 1440 ? overnightCeiling : range.max;
     if (searchMax - searchMin < durationMins) continue;
 
     const gaps: { start: number; end: number }[] = [];
@@ -362,11 +434,10 @@ function findDayCandidates(options: {
     for (const gap of gaps) {
       if (gap.end - gap.start < durationMins) continue;
 
-      // On wide open 24h spans, generate natural anchor points AND the raw earliest start (e.g. 00:00 / 05:30 / 08:30 / 14:00)
       const earliestSnapped = Math.ceil(gap.start / 5) * 5;
       const anchors = [earliestSnapped];
       if (pref === 'any' || pref === 'late-night') {
-        for (const anchor of [5 * 60 + 30, 8 * 60 + 30, 14 * 60, 20 * 60]) {
+        for (const anchor of [5 * 60 + 30, 8 * 60 + 30, 14 * 60, 20 * 60, 22 * 60]) {
           if (anchor > earliestSnapped + 15 && anchor + durationMins <= gap.end) {
             anchors.push(anchor);
           }
@@ -376,28 +447,38 @@ function findDayCandidates(options: {
       for (const startMin of anchors) {
         const endMin = startMin + durationMins;
         if (endMin > gap.end || seenStarts.has(startMin)) continue;
+        // Double-check against day busy intervals (within 0..1440)
+        const clampedEnd = Math.min(1440, endMin);
+        const collides = busy.some((b) => startMin < b.endMin && clampedEnd > b.startMin);
+        if (collides) continue;
+
         seenStarts.add(startMin);
 
         const priorBlock = daySlots
-          .filter((s) => getEffectiveEndMin(s) <= startMin)
-          .sort((a, b) => getEffectiveEndMin(b) - getEffectiveEndMin(a))[0];
+          .filter((s) => Math.min(1440, getEffectiveEndMin(s)) <= startMin)
+          .sort((a, b) => Math.min(1440, getEffectiveEndMin(b)) - Math.min(1440, getEffectiveEndMin(a)))[0];
 
+        const isOvernightSpan = endMin > 1440;
         const isVeryEarlyOrLate = startMin < 5 * 60 || startMin >= 23 * 60;
-        let reason = `Free ${formatDuration(gap.end - gap.start)} window`;
-        if (importance === 'urgent' && offsetFromToday <= 1) {
-          reason = `Urgent priority · earliest open gap`;
-        } else if (priorBlock) {
-          reason = `Open gap after ${priorBlock.title}`;
-        } else if (startMin < 5 * 60) {
-          reason = `Late-night / pre-dawn quiet window`;
-        } else if (startMin < 8 * 60) {
-          reason = `Early 5:30 AM+ head-start window`;
-        } else if (dayLoadMins <= 120) {
-          reason = `Light study day · ${formatDuration(durationMins)} clean block`;
-        } else if (startMin < 12 * 60) {
-          reason = `Fresh morning window`;
-        } else if (startMin >= 18 * 60) {
-          reason = `Night focus block`;
+        let reason = isOvernightSpan
+          ? `Overnight unbroken ${formatDuration(durationMins)} span (past 12 AM)`
+          : `Free ${formatDuration(Math.min(1440, gap.end) - gap.start)} window`;
+        if (!isOvernightSpan) {
+          if (importance === 'urgent' && offsetFromToday <= 1) {
+            reason = `Urgent priority · earliest open gap`;
+          } else if (priorBlock) {
+            reason = `Open gap after ${priorBlock.title}`;
+          } else if (startMin < 5 * 60) {
+            reason = `Late-night / pre-dawn quiet window`;
+          } else if (startMin < 8 * 60) {
+            reason = `Early 5:30 AM+ head-start window`;
+          } else if (dayLoadMins <= 120) {
+            reason = `Light study day · ${formatDuration(durationMins)} clean block`;
+          } else if (startMin < 12 * 60) {
+            reason = `Fresh morning window`;
+          } else if (startMin >= 18 * 60) {
+            reason = `Night focus block`;
+          }
         }
 
         if (deadlineFit === 'before-deadline' && daysUntilDeadline !== null) {
@@ -412,8 +493,6 @@ function findDayCandidates(options: {
         }
 
         const loadPenalty = dayLoadMins / 60;
-
-        // Importance & Deadline weighted score
         let score = 100;
 
         if (deadlineFit === 'before-deadline') {
@@ -428,7 +507,6 @@ function findDayCandidates(options: {
         }
 
         if (importance === 'urgent') {
-          // ASAP: strongly reward minimal offset & earliest clock start
           score += 140 - offsetFromToday * 28 - startMin / 120;
           score -= loadPenalty * 1.2;
         } else if (importance === 'high') {
@@ -437,12 +515,11 @@ function findDayCandidates(options: {
           score += 25 - offsetFromToday * 5 - loadPenalty * 4.2;
           if (isVeryEarlyOrLate && pref === 'any') score -= 18;
         } else {
-          // Low importance: favor lightest study days & comfortable daytime windows
           score -= offsetFromToday * 1.5 + loadPenalty * 6.5;
           if (isVeryEarlyOrLate && pref === 'any') score -= 35;
         }
 
-        // Slight nudge for convenient waking start if importance is not urgent and pref is 'any'
+        if (isOvernightSpan) score -= 22;
         if (pref === 'any' && importance !== 'urgent' && startMin === 0) {
           score -= 16;
         }
@@ -454,6 +531,21 @@ function findDayCandidates(options: {
 
   candidates.sort((a, b) => b.score - a.score);
   return candidates;
+}
+
+function getActiveSlotsForExactDate(
+  slots: TimetableSlot[],
+  dateISO: string,
+  resolver: FridayWeekResolver,
+): TimetableSlot[] {
+  const day = getDayOfWeek(parseISODateLocal(dateISO));
+  return slots
+    .filter((s) => {
+      if (s.isUnscheduled) return false;
+      const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
+      return sDay === day && isSlotActiveOnDate(s, resolver, dateISO);
+    })
+    .map((s) => (s.specificDateISO ? { ...s, day } : s));
 }
 
 export function suggestSlotsForTask(options: {
@@ -471,6 +563,8 @@ export function suggestSlotsForTask(options: {
   startFromDay?: DayOfWeek;
   now?: Date;
   extraBusyByDay?: Partial<Record<DayOfWeek, BusyInterval[]>>;
+  allowOvernight?: boolean;
+  excludedDays?: DayOfWeek[];
 }): SlotSuggestion[] {
   const {
     slots,
@@ -485,6 +579,8 @@ export function suggestSlotsForTask(options: {
     importance = 'medium',
     now = new Date(),
     extraBusyByDay = {},
+    allowOvernight = false,
+    excludedDays = [],
   } = options;
 
   const resolver: FridayWeekResolver = fridayAnchor
@@ -506,26 +602,32 @@ export function suggestSlotsForTask(options: {
   for (let offset = 0; offset < 7; offset++) {
     const dateISO = addDaysISO(scanBaseISO, offset);
     const day = getDayOfWeek(parseISODateLocal(dateISO));
+    if (excludedDays.includes(day)) continue;
     const offsetFromToday = diffDaysISO(todayISO, dateISO);
     const daysUntilDeadline = deadlineISO ? diffDaysISO(todayISO, deadlineISO) : null;
 
-    // Filter slots strictly for this exact YYYY-MM-DD date
-    const activeDaySchedule = slots.filter((s) => {
-      const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
-      return sDay === day && isSlotActiveOnDate(s, resolver, dateISO);
-    });
+    const activeDaySchedule = getActiveSlotsForExactDate(slots, dateISO, resolver);
+    const prevDateISO = addDaysISO(dateISO, -1);
+    const prevDaySchedule = getActiveSlotsForExactDate(slots, prevDateISO, resolver);
+    const nextDateISO = addDaysISO(dateISO, 1);
+    const nextDaySchedule = getActiveSlotsForExactDate(slots, nextDateISO, resolver);
+    const nextDay = getDayOfWeek(parseISODateLocal(nextDateISO));
     const minAfter = scanWeekOffset === 0 && offset === 0 ? currentMin : 0;
 
     const dayCands = findDayCandidates({
       slots: activeDaySchedule,
+      prevDaySlots: prevDaySchedule,
+      nextDaySlots: nextDaySchedule,
       day,
       durationMins,
       pref: timePreference,
       minStartAfterMin: minAfter,
       extraBusy: extraBusyByDay[day] ?? [],
+      nextDayExtraBusy: extraBusyByDay[nextDay] ?? [],
       importance,
       offsetFromToday: Math.max(0, offsetFromToday),
       daysUntilDeadline,
+      allowOvernight,
     });
 
     const dateTag = dateISO === todayISO ? 'Today' : `${day} ${formatShortDateISO(dateISO)}`;
@@ -550,21 +652,26 @@ export function suggestSlotsForTask(options: {
     return suggestSlotsForTask({ ...options, timePreference: 'any' });
   }
 
+  // If still nothing found and allowOvernight wasn't tried yet, allow overnight cross-midnight bridge automatically
+  if (scoredResults.length === 0 && !allowOvernight) {
+    return suggestSlotsForTask({ ...options, timePreference: 'any', allowOvernight: true });
+  }
+
   scoredResults.sort((a, b) => b._score - a._score);
 
   const picked: SlotSuggestion[] = [];
   const usedDates = new Set<string>();
   for (const item of scoredResults) {
-    if (picked.length >= 3) break;
+    if (picked.length >= 4) break;
     const key = item.dateISO ?? item.day;
-    if (!usedDates.has(key) || scoredResults.length <= 3) {
+    if (!usedDates.has(key) || scoredResults.length <= 4) {
       const { _score: _, ...clean } = item;
       picked.push(clean);
       usedDates.add(key);
     }
   }
   for (const item of scoredResults) {
-    if (picked.length >= 3) break;
+    if (picked.length >= 4) break;
     if (!picked.some((p) => p.id === item.id)) {
       const { _score: _, ...clean } = item;
       picked.push(clean);
@@ -588,6 +695,7 @@ export function suggestMultiSessionPlan(options: {
   deadlineISO?: string;
   importance?: TaskImportance;
   now?: Date;
+  allowOvernight?: boolean;
 }): SlotSuggestion[] {
   const {
     slots,
@@ -603,14 +711,15 @@ export function suggestMultiSessionPlan(options: {
     deadlineISO,
     importance = 'high',
     now = new Date(),
+    allowOvernight = false,
   } = options;
 
   const plan: SlotSuggestion[] = [];
   const extraBusyByDay: Partial<Record<DayOfWeek, BusyInterval[]>> = {};
-  let left = Math.max(30, totalRemainingMins);
+  let left = Math.max(15, totalRemainingMins);
   let guard = 0;
 
-  while (left > 0 && guard < 4) {
+  while (left > 0 && guard < 8) {
     guard += 1;
     const dur = Math.min(left, chunkMins);
     const cands = suggestSlotsForTask({
@@ -627,6 +736,7 @@ export function suggestMultiSessionPlan(options: {
       importance,
       now,
       extraBusyByDay,
+      allowOvernight,
     });
 
     const best = cands[0];
@@ -638,11 +748,18 @@ export function suggestMultiSessionPlan(options: {
     });
 
     const startMin = toMinutes(best.startTime);
-    const endMin = best.endTime === '00:00' && startMin > 0 ? 1440 : toMinutes(best.endTime);
+    const endMin = toExtendedEndMinutes(best.startTime, best.endTime);
     extraBusyByDay[best.day] = [
       ...(extraBusyByDay[best.day] ?? []),
-      { startMin, endMin, kind: 'slot' },
+      { startMin, endMin: Math.min(1440, endMin), kind: 'slot' },
     ];
+    if (endMin > 1440) {
+      const nextDay = getNextDayOfWeek(best.day);
+      extraBusyByDay[nextDay] = [
+        ...(extraBusyByDay[nextDay] ?? []),
+        { startMin: 0, endMin: endMin - 1440, kind: 'slot' },
+      ];
+    }
     left -= dur;
   }
 
@@ -666,6 +783,8 @@ export function suggestMultiDaySeriesSlots(options: {
   sessionDurationsByDay?: Record<number, number>;
   sessionNamesByDay?: Record<number, string>;
   now?: Date;
+  allowOvernight?: boolean;
+  excludedDays?: DayOfWeek[];
 }): SlotSuggestion[] {
   const {
     slots,
@@ -681,12 +800,14 @@ export function suggestMultiDaySeriesSlots(options: {
     sessionDurationsByDay,
     sessionNamesByDay,
     now = new Date(),
+    allowOvernight = false,
+    excludedDays = [],
   } = options;
 
   const targetDayIndices =
     options.dayIndices && options.dayIndices.length > 0
       ? options.dayIndices
-      : Array.from({ length: Math.max(1, Math.min(14, options.dayCount)) }, (_, i) => i + 1);
+      : Array.from({ length: Math.max(1, Math.min(21, options.dayCount)) }, (_, i) => i + 1);
 
   const resolver: FridayWeekResolver = fridayAnchor
     ? { anchor: fridayAnchor, overrides: fridayOverrides }
@@ -697,7 +818,6 @@ export function suggestMultiDaySeriesSlots(options: {
   const daysUntilDeadline = deadlineISO ? diffDaysISO(todayISO, deadlineISO) : null;
   const startOffset = Math.max(0, scanWeekOffset * 7);
 
-  // Scan up to 14 consecutive calendar days from startOffset
   const extraBusyByDate: Record<string, BusyInterval[]> = {};
   const usedDates = new Set<string>();
   const picked: SlotSuggestion[] = [];
@@ -711,29 +831,33 @@ export function suggestMultiDaySeriesSlots(options: {
     for (let offset = startOffset; offset < startOffset + 14; offset++) {
       const dateISO = addDaysISO(todayISO, offset);
       const day = getDayOfWeek(parseISODateLocal(dateISO));
+      if (excludedDays.includes(day)) continue;
 
-      const activeDaySchedule = slots.filter((s) => {
-        const sDay = s.specificDateISO ? getDayOfWeek(parseISODateLocal(s.specificDateISO)) : s.day;
-        return sDay === day && isSlotActiveOnDate(s, resolver, dateISO);
-      });
+      const activeDaySchedule = getActiveSlotsForExactDate(slots, dateISO, resolver);
+      const prevDateISO = addDaysISO(dateISO, -1);
+      const prevDaySchedule = getActiveSlotsForExactDate(slots, prevDateISO, resolver);
+      const nextDateISO = addDaysISO(dateISO, 1);
+      const nextDaySchedule = getActiveSlotsForExactDate(slots, nextDateISO, resolver);
 
       const dayCands = findDayCandidates({
         slots: activeDaySchedule,
+        prevDaySlots: prevDaySchedule,
+        nextDaySlots: nextDaySchedule,
         day,
         durationMins: effectiveDurMins,
         pref: timePreference,
         minStartAfterMin: dateISO === todayISO ? currentMin : 0,
         extraBusy: extraBusyByDate[dateISO] ?? [],
+        nextDayExtraBusy: extraBusyByDate[nextDateISO] ?? [],
         importance,
         offsetFromToday: offset,
         daysUntilDeadline,
+        allowOvernight,
       });
 
       const dateTag = offset === 0 ? 'Today' : `${day} ${formatShortDateISO(dateISO)}`;
       for (const cand of dayCands) {
-        // Strongly prefer spreading Series days across separate calendar days when available
         const sameDayPenalty = usedDates.has(dateISO) ? -220 : 0;
-        // Gentle chronological nudge matching Session 1, Session 2, Session 3 progression
         const prevPickedDate = picked[picked.length - 1]?.dateISO;
         const chronologicalBonus =
           prevPickedDate && dateISO > prevPickedDate
@@ -774,11 +898,18 @@ export function suggestMultiDaySeriesSlots(options: {
     if (clean.dateISO) {
       usedDates.add(clean.dateISO);
       const sMin = toMinutes(clean.startTime);
-      const eMin = clean.endTime === '00:00' && sMin > 0 ? 1440 : toMinutes(clean.endTime);
+      const eMin = toExtendedEndMinutes(clean.startTime, clean.endTime);
       extraBusyByDate[clean.dateISO] = [
         ...(extraBusyByDate[clean.dateISO] ?? []),
-        { startMin: sMin, endMin: eMin, kind: 'slot' },
+        { startMin: sMin, endMin: Math.min(1440, eMin), kind: 'slot' },
       ];
+      if (eMin > 1440) {
+        const nextDateISO = addDaysISO(clean.dateISO, 1);
+        extraBusyByDate[nextDateISO] = [
+          ...(extraBusyByDate[nextDateISO] ?? []),
+          { startMin: 0, endMin: eMin - 1440, kind: 'slot' },
+        ];
+      }
     }
   }
 
@@ -863,7 +994,53 @@ export function suggestRecallCadence(options: {
       }
     }
 
-    // Fallback: still never merge onto an already-used day if any day index remains free
+    // Last-resort scan across ALL days on full 24h without overlapping existing slots
+    for (const offset of orderedOffsets) {
+      const idx = (classIdx + offset) % 7;
+      if (usedDayIndices.has(idx)) continue;
+      const day = DAYS_ORDER[idx];
+      const freeCands = findDayCandidates({
+        slots: activeSlots,
+        day,
+        durationMins,
+        pref: 'any',
+        minStartAfterMin: 0,
+        extraBusy: extraBusyByDay[day] ?? [],
+        allowOvernight: true,
+      });
+      if (freeCands.length > 0) {
+        return {
+          dayIdx: idx,
+          day,
+          picked: freeCands[0],
+          offsetFromClass: offset,
+        };
+      }
+    }
+
+    // Even if every day already had a recall session, pick the cleanest non-overlapping gap on the week
+    for (const offset of orderedOffsets) {
+      const idx = (classIdx + offset) % 7;
+      const day = DAYS_ORDER[idx];
+      const freeCands = findDayCandidates({
+        slots: activeSlots,
+        day,
+        durationMins,
+        pref: 'any',
+        minStartAfterMin: 0,
+        extraBusy: extraBusyByDay[day] ?? [],
+        allowOvernight: true,
+      });
+      if (freeCands.length > 0) {
+        return {
+          dayIdx: idx,
+          day,
+          picked: freeCands[0],
+          offsetFromClass: offset,
+        };
+      }
+    }
+
     const fallbackOffset =
       orderedOffsets.find((o) => !usedDayIndices.has((classIdx + o) % 7)) ?? 0;
     const fallbackIdx = (classIdx + fallbackOffset) % 7;
@@ -875,7 +1052,7 @@ export function suggestRecallCadence(options: {
       picked: {
         startMin: defaultStart,
         endMin: Math.min(24 * 60, defaultStart + durationMins),
-        reason: `${fallbackDay} · Tight schedule fallback`,
+        reason: `${fallbackDay} · Tight week fallback`,
       },
       offsetFromClass: fallbackOffset,
     };
@@ -916,16 +1093,19 @@ export function suggestRecallCadence(options: {
         pref: 'any',
         minStartAfterMin: 0,
         importance: 'high',
+        allowOvernight: true,
       });
     }
     r1Note = 'Next morning · late return shift';
   }
 
-  const r1Picked = r1Cands[0] ?? {
-    startMin: Math.min(22 * 60, Math.max(6 * 60, r1ReadyMin)),
-    endMin: Math.min(22 * 60 + r1Mins, Math.max(6 * 60, r1ReadyMin) + r1Mins),
-    reason: r1Note,
-  };
+  let r1Picked: { startMin: number; endMin: number; reason: string } | undefined = r1Cands[0];
+  if (!r1Picked) {
+    const anyDay = pickFirstFreeDayInCycle([1, 2, 3, 4, 5, 6, 0], r1Mins, 'any');
+    r1Idx = anyDay.dayIdx;
+    r1Day = anyDay.day;
+    r1Picked = { ...anyDay.picked, reason: anyDay.picked.reason };
+  }
   usedDayIndices.add(r1Idx);
   extraBusyByDay[r1Day] = [
     ...(extraBusyByDay[r1Day] ?? []),
@@ -1221,7 +1401,7 @@ export function suggestLeastSelfStudyFocus(options: {
       subject: activeSubject,
       title: `${m.category === 'recording' ? 'Catch Up Rec' : 'Finish HW'}: ${m.title}`,
       subtitle: 'Pending item from your Missed queue',
-      durationMins: Math.min(120, Math.max(45, m.estimatedMins || 60)),
+      durationMins: Math.max(15, m.estimatedMins || 60),
       importance: m.importance,
       deadlineISO: m.deadlineISO,
       unitId: m.unitId,
@@ -1294,4 +1474,247 @@ export function suggestLeastSelfStudyFocus(options: {
     primaryTask: suggestedTasks[0],
   };
 }
+
+export interface DayHeatmapCell {
+  dateISO: string;
+  day: DayOfWeek;
+  busyHours: number;
+  maxFreeGapMins: number;
+  tone: 'green' | 'amber' | 'red';
+}
+
+export function getWeekConflictHeatmap(options: {
+  slots: TimetableSlot[];
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
+  scanWeekOffset?: number;
+  now?: Date;
+}): DayHeatmapCell[] {
+  const { slots, fridayAnchor, fridayOverrides, scanWeekOffset = 0, now = new Date() } = options;
+  const resolver: FridayWeekResolver = fridayAnchor
+    ? { anchor: fridayAnchor, overrides: fridayOverrides }
+    : 'bio-week';
+  const todayISO = getTodayISO(now);
+  const baseISO =
+    scanWeekOffset > 0 ? addWeeksISO(getMondayISOForDate(todayISO), scanWeekOffset) : todayISO;
+
+  const cells: DayHeatmapCell[] = [];
+  for (let offset = 0; offset < 7; offset++) {
+    const dateISO = addDaysISO(baseISO, offset);
+    const day = getDayOfWeek(parseISODateLocal(dateISO));
+    const active = getActiveSlotsForExactDate(slots, dateISO, resolver);
+    const prev = getActiveSlotsForExactDate(slots, addDaysISO(dateISO, -1), resolver);
+    const busy = getDayBusyIntervals(active, day, [], prev);
+    const busyMins = busy.reduce((acc, b) => acc + Math.max(0, b.endMin - b.startMin), 0);
+
+    let cursor = 6 * 60;
+    let maxFreeGapMins = 0;
+    for (const b of busy) {
+      if (b.startMin > cursor) {
+        maxFreeGapMins = Math.max(maxFreeGapMins, b.startMin - cursor);
+      }
+      cursor = Math.max(cursor, b.endMin);
+    }
+    if (23 * 60 + 30 > cursor) {
+      maxFreeGapMins = Math.max(maxFreeGapMins, 23 * 60 + 30 - cursor);
+    }
+
+    const tone: DayHeatmapCell['tone'] =
+      busyMins >= 10 * 60 || maxFreeGapMins < 60
+        ? 'red'
+        : busyMins >= 6 * 60 || maxFreeGapMins < 120
+          ? 'amber'
+          : 'green';
+
+    cells.push({
+      dateISO,
+      day,
+      busyHours: Number((busyMins / 60).toFixed(1)),
+      maxFreeGapMins,
+      tone,
+    });
+  }
+  return cells;
+}
+
+export interface SchedulePreflightResult {
+  hasConflict: boolean;
+  conflictDetail?: string;
+  loadWarning?: string;
+  deadlineSummary?: string;
+  prereqWarning?: string;
+}
+
+export function evaluateSchedulePreflight(params: {
+  slots: TimetableSlot[];
+  day: DayOfWeek;
+  dateISO?: string;
+  startTime: string;
+  endTime: string;
+  excludeSlotId?: string;
+  deadlineISO?: string;
+  deepSessionsThisWeekCount?: number;
+  unfinishedPrereqTitles?: string[];
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
+}): SchedulePreflightResult {
+  const {
+    slots,
+    day,
+    dateISO,
+    startTime,
+    endTime,
+    excludeSlotId,
+    deadlineISO,
+    unfinishedPrereqTitles = [],
+    fridayAnchor,
+    fridayOverrides,
+  } = params;
+
+  const resolver: FridayWeekResolver = fridayAnchor
+    ? { anchor: fridayAnchor, overrides: fridayOverrides }
+    : 'bio-week';
+
+  const targetDate = dateISO ?? getTodayISO();
+  const activeDaySlots = (
+    dateISO
+      ? getActiveSlotsForExactDate(slots, dateISO, resolver)
+      : slots.filter((s) => !s.isUnscheduled && s.day === day)
+  ).filter((s) => s.id !== excludeSlotId);
+
+  const busy = getDayBusyIntervals(activeDaySlots, day);
+  const startMin = toMinutes(startTime);
+  const endMin = Math.min(1440, toExtendedEndMinutes(startTime, endTime));
+  const hit = busy.find((b) => startMin < b.endMin && endMin > b.startMin);
+  const hitSlot = hit?.slotId ? slots.find((s) => s.id === hit.slotId) : undefined;
+
+  const conflictDetail = hit
+    ? hitSlot
+      ? `Overlaps ${hitSlot.title} (${formatTime12h(hitSlot.startTime)}–${formatTime12h(hitSlot.endTime)})`
+      : `Overlaps booked buffer (${formatTime12h(minutesToHHMM(hit.startMin))}–${formatTime12h(minutesToHHMM(hit.endMin))})`
+    : undefined;
+
+  const selfStudyCountThisWeek = slots.filter(
+    (s) => !s.isUnscheduled && s.category === 'self-study' && !s.isCompleted,
+  ).length;
+  const loadWarning =
+    selfStudyCountThisWeek >= 4
+      ? `${selfStudyCountThisWeek + 1}th active study session this week`
+      : undefined;
+
+  let deadlineSummary: string | undefined;
+  if (deadlineISO) {
+    const diff = diffDaysISO(targetDate, deadlineISO);
+    if (diff > 0) deadlineSummary = `${diff}d before deadline`;
+    else if (diff === 0) deadlineSummary = 'On deadline day';
+    else deadlineSummary = `${Math.abs(diff)}d after deadline`;
+  }
+
+  const prereqWarning =
+    unfinishedPrereqTitles.length > 0
+      ? `Prereq "${unfinishedPrereqTitles[0]}" not done yet`
+      : undefined;
+
+  return {
+    hasConflict: Boolean(conflictDetail),
+    conflictDetail,
+    loadWarning,
+    deadlineSummary,
+    prereqWarning,
+  };
+}
+
+export interface WeekRebalanceProposalItem {
+  slotId: string;
+  title: string;
+  subject: SubjectId;
+  oldDay: DayOfWeek;
+  oldTimeLabel: string;
+  newDay: DayOfWeek;
+  newDateISO?: string;
+  newStartTime: string;
+  newEndTime: string;
+  durationMins: number;
+}
+
+export function suggestWeekRebalancePlan(options: {
+  slots: TimetableSlot[];
+  fridayAnchor?: FridayAnchor;
+  fridayOverrides?: FridayWeekOverrides;
+  now?: Date;
+}): WeekRebalanceProposalItem[] {
+  const { slots, fridayAnchor, fridayOverrides, now = new Date() } = options;
+
+  // Fixed anchor slots (classes, school, completed sessions) stay locked
+  const lockedSlots = slots.filter(
+    (s) => !s.isUnscheduled && (s.category === 'class' || s.isCompleted || s.rescheduleLocked),
+  );
+  const movableSlots = slots
+    .filter(
+      (s) =>
+        !s.isUnscheduled &&
+        s.category === 'self-study' &&
+        !s.isCompleted &&
+        !s.rescheduleLocked,
+    )
+    .sort((a, b) => (a.deadlineISO ?? '9999').localeCompare(b.deadlineISO ?? '9999'));
+
+  if (movableSlots.length === 0) return [];
+
+  const simulatedSlots: TimetableSlot[] = [...lockedSlots];
+  const proposals: WeekRebalanceProposalItem[] = [];
+
+  for (const s of movableSlots) {
+    const dur = Math.max(15, getEffectiveDurationMinutes(s) || 60);
+    const cands = suggestSlotsForTask({
+      slots: simulatedSlots,
+      subject: s.subject,
+      durationMins: dur,
+      timePreference: 'any',
+      autoBlockDefault: s.autoBlock,
+      fridayAnchor,
+      fridayOverrides,
+      deadlineISO: s.deadlineISO,
+      importance: s.importance ?? 'medium',
+      now,
+      allowOvernight: s.allowOvernight,
+    });
+    const best = cands[0];
+    if (!best) {
+      simulatedSlots.push(s);
+      continue;
+    }
+
+    const updatedSlot: TimetableSlot = {
+      ...s,
+      day: best.day,
+      specificDateISO: s.specificDateISO ? best.dateISO : undefined,
+      startTime: best.startTime,
+      endTime: best.endTime,
+    };
+    simulatedSlots.push(updatedSlot);
+
+    if (
+      best.day !== s.day ||
+      best.startTime !== s.startTime ||
+      (s.specificDateISO && best.dateISO !== s.specificDateISO)
+    ) {
+      proposals.push({
+        slotId: s.id,
+        title: s.title,
+        subject: s.subject,
+        oldDay: s.day,
+        oldTimeLabel: `${formatTime12h(s.startTime)}–${formatTime12h(s.endTime)}`,
+        newDay: best.day,
+        newDateISO: s.specificDateISO ? best.dateISO : undefined,
+        newStartTime: best.startTime,
+        newEndTime: best.endTime,
+        durationMins: dur,
+      });
+    }
+  }
+
+  return proposals;
+}
+
 
