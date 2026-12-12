@@ -121,10 +121,10 @@ export const LiquidSwitch = memo(function LiquidSwitch({
         haptics.tick();
         onToggle();
       }}
-      className={`tactile-press relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+      className={`tactile-press relative flex h-7 w-[52px] shrink-0 items-center rounded-full border p-1 transition-colors duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 shadow-[inset_0_2px_5px_rgba(7,20,43,0.28)] ${
         checked
-          ? `border-white/75 ${activeColorClass}`
-          : 'border-white/55 bg-blue-400/18 dark:border-sky-300/25 dark:bg-sky-400/15'
+          ? `border-white/80 ${activeColorClass}`
+          : 'border-white/60 bg-blue-400/20 dark:border-sky-300/28 dark:bg-sky-400/18'
       }`}
     >
       <span
@@ -134,9 +134,9 @@ export const LiquidSwitch = memo(function LiquidSwitch({
           }`,
           transition: 'transform 340ms cubic-bezier(0.32, 1.38, 0.56, 1)',
         }}
-        className="relative h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(7,20,43,0.28),inset_0_-1px_1px_rgba(59,130,246,0.22)] will-change-transform"
+        className="relative h-5 w-5 rounded-full bg-gradient-to-b from-white via-sky-50 to-sky-100 shadow-[0_3px_10px_rgba(7,20,43,0.34),inset_0_1.5px_0_rgba(255,255,255,1),inset_0_-1.5px_2px_rgba(59,130,246,0.28)] will-change-transform"
       >
-        <span className="absolute left-1 top-1 h-1.5 w-2 rounded-full bg-sky-100/90" />
+        <span className="absolute left-1 top-1 h-1.5 w-2 rounded-full bg-white/95" />
       </span>
     </button>
   );
@@ -202,8 +202,9 @@ export function LiquidSegmentedControl<T extends string>({
             : `translate3d(${activeIdx * 100}%, 0, 0) scale(1, 1)`,
           transition: 'transform 380ms cubic-bezier(0.28, 1.32, 0.5, 1)',
         }}
-        className={`pointer-events-none absolute bottom-1 left-1 top-1 overflow-hidden rounded-full will-change-transform ${activeClassName}`}
+        className={`pointer-events-none absolute bottom-1 left-1 top-1 overflow-hidden rounded-full shadow-[0_6px_16px_rgba(37,99,235,0.32),inset_0_1.5px_0_rgba(255,255,255,0.68),inset_0_-1.5px_2px_rgba(0,0,0,0.16)] will-change-transform ${activeClassName}`}
       >
+        <span className="pointer-events-none absolute inset-x-1 top-0.5 h-1/2 rounded-full bg-gradient-to-b from-white/40 to-transparent" />
         {glintKey > 0 && (
           <span
             key={glintKey}
@@ -405,7 +406,7 @@ export function CrystalSheet({
     >
       <div
         ref={panelRef}
-        className={`${closing ? 'animate-sheet-out' : 'animate-sheet-in'} ios-glass-modal flex max-h-[86dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] text-[#07142B] dark:text-white sm:max-h-[88dvh] sm:rounded-[34px]`}
+        className={`${closing ? 'animate-sheet-out' : 'animate-sheet-in'} ios-glass-modal ios-glass-prism-rim flex max-h-[86dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] text-[#07142B] dark:text-white sm:max-h-[88dvh] sm:rounded-[34px]`}
       >
         <div
           onTouchStart={handleTouchStart}
@@ -414,7 +415,7 @@ export function CrystalSheet({
           onTouchCancel={handleTouchEnd}
           className="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1 active:cursor-grabbing sm:hidden"
         >
-          <div className="h-1.5 w-11 rounded-full bg-blue-950/22 dark:bg-sky-200/35" />
+          <div className="h-1.5 w-12 rounded-full bg-blue-950/24 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55)] dark:bg-sky-200/40" />
         </div>
 
         <div

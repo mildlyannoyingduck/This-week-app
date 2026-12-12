@@ -20,6 +20,7 @@ import {
   computeSlotReward,
 } from '../utils/progressionEngine';
 import { formatDuration, formatTime12h, getEffectiveDurationMinutes, getSessionIntervalWindow } from '../utils/timeUtils';
+import { CrystalGemIcon, CrystalSwordIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSwitch } from './FluidControls';
 
 export interface PendingCheckInItem {
@@ -155,7 +156,8 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
               <span>{isRescue ? 'Won Redemption!' : 'Yes, Finished'}</span>
             </span>
             <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold">
-              <Trophy className="h-3 w-3" />+{winXp} XP · +{winCry}💎
+              <Trophy className="h-3 w-3" />+{winXp} XP · +{winCry}
+              <CrystalGemIcon className="h-3 w-3" />
             </span>
           </button>
 
@@ -194,7 +196,14 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
           >
             <span className="inline-flex items-center gap-2">
               <XCircle className="h-4 w-4" />
-              <span>{isRescue ? 'Lost Retry' : '⚔️ Lost Battle (Missed)'}</span>
+              {isRescue ? (
+                <span>Lost Retry</span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <CrystalSwordIcon className="h-3.5 w-3.5" />
+                  <span>Lost Battle (Missed)</span>
+                </span>
+              )}
             </span>
             <span className="tabular-nums text-xs font-bold">
               {isRescue
@@ -272,8 +281,9 @@ export const SlotCheckInModal = memo(function SlotCheckInModal({
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-300" />
               <div>
-                <p className="text-xs font-bold text-rose-700 dark:text-rose-200">
-                  ⚔️ Lost Battle ({penalty.firstMissXp} Trophy XP) · Launch Redemption Retry?
+                <p className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-200">
+                  <CrystalSwordIcon className="h-3.5 w-3.5" />
+                  <span>Lost Battle ({penalty.firstMissXp} Trophy XP) · Launch Redemption Retry?</span>
                 </p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-[#0B234A]/80 dark:text-sky-100/80">
                   Schedule one Redemption Retry now. Finish it to earn{' '}

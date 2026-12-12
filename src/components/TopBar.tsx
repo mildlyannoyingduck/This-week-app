@@ -52,8 +52,8 @@ export const TopBar = memo(function TopBar({
   onOpenLiveBanner,
 }: TopBarProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const subjMeta = liveBannerSubject ? SUBJECT_META[liveBannerSubject] : null;
-  const aura = LEAGUE_AURA_STYLE[currentLeague];
+  const subjMeta = liveBannerSubject ? (SUBJECT_META[liveBannerSubject] ?? SUBJECT_META.other) : null;
+  const aura = LEAGUE_AURA_STYLE[currentLeague] ?? LEAGUE_AURA_STYLE.bronze;
 
   const handleFullReload = () => {
     if (refreshing) return;
@@ -65,7 +65,7 @@ export const TopBar = memo(function TopBar({
   };
 
   return (
-    <header className="ios-glass-topbar sticky top-0 z-30 transition-colors duration-200">
+    <header className="ios-glass-topbar ios-glass-prism-rim sticky top-0 z-30 transition-colors duration-200">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1 px-2 sm:gap-2 sm:px-6">
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <button

@@ -49,7 +49,33 @@ function safeRead<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || parsed === undefined) return fallback;
+    return parsed as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeReadArray<T>(key: string, fallback: T[]): T[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeReadObject<T extends Record<string, unknown>>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as T)
+      : fallback;
   } catch {
     return fallback;
   }
@@ -162,14 +188,20 @@ const RECALL_CADENCE_NAMES = [
 ];
 
 export function migrateUnifiedSessionsAndSeries(
-  rawSlots: TimetableSlot[],
-  rawTasks: StudyTask[],
+  rawSlotsInput: TimetableSlot[],
+  rawTasksInput: StudyTask[],
 ): {
   slots: TimetableSlot[];
   tasks: StudyTask[];
   changed: boolean;
 } {
   let changed = false;
+  const rawSlots = Array.isArray(rawSlotsInput)
+    ? rawSlotsInput.filter((s): s is TimetableSlot => Boolean(s && typeof s === 'object' && s.id))
+    : [];
+  const rawTasks = Array.isArray(rawTasksInput)
+    ? rawTasksInput.filter((t): t is StudyTask => Boolean(t && typeof t === 'object' && t.id))
+    : [];
 
   // 1. Normalize every slot as a unified Session
   const normalizedSlots: TimetableSlot[] = rawSlots.map((slot) => {
@@ -177,15 +209,18 @@ export function migrateUnifiedSessionsAndSeries(
     const inferredDuration =
       slot.plannedDurationMins ??
       Math.max(15, getEffectiveDurationMinutes(slot) || 60);
+    const safeChecklist = Array.isArray(slot.checklist) ? slot.checklist : undefined;
     if (
       slot.sessionKind !== inferredKind ||
-      slot.plannedDurationMins !== inferredDuration
+      slot.plannedDurationMins !== inferredDuration ||
+      (slot.checklist && !Array.isArray(slot.checklist))
     ) {
       changed = true;
       return {
         ...slot,
         sessionKind: slot.sessionKind ?? inferredKind,
         plannedDurationMins: inferredDuration,
+        checklist: safeChecklist,
       };
     }
     return slot;
@@ -206,8 +241,9 @@ export function migrateUnifiedSessionsAndSeries(
         );
       });
 
-    const maxChecklistDay = (task.checklist ?? []).reduce(
-      (max, c) => (c.dayIndex && c.dayIndex > max ? c.dayIndex : max),
+    const safeTaskChecklist = Array.isArray(task.checklist) ? task.checklist : [];
+    const maxChecklistDay = safeTaskChecklist.reduce(
+      (max, c) => (c && typeof c.dayIndex === 'number' && c.dayIndex > max ? c.dayIndex : max),
       0,
     );
     const maxSlotDay = linked.reduce(
@@ -229,10 +265,10 @@ export function migrateUnifiedSessionsAndSeries(
       const slotIdx = nextSlots.findIndex((item) => item.id === s.id);
       if (slotIdx < 0) return;
 
-      const dayChecklist = (task.checklist ?? []).filter(
-        (c) => c.dayIndex === targetOrder,
+      const dayChecklist = safeTaskChecklist.filter(
+        (c) => c && c.dayIndex === targetOrder,
       );
-      let mergedChecklist = nextSlots[slotIdx].checklist ?? [];
+      let mergedChecklist = Array.isArray(nextSlots[slotIdx].checklist) ? nextSlots[slotIdx].checklist! : [];
       if (dayChecklist.length > 0) {
         const existingIds = new Set(mergedChecklist.map((c) => c.id));
         const toAppend = dayChecklist
@@ -272,8 +308,8 @@ export function migrateUnifiedSessionsAndSeries(
 
       for (let d = 1; d <= totalDays; d++) {
         if (usedDayNums.has(d)) continue;
-        const dayChecklist = (task.checklist ?? [])
-          .filter((c) => c.dayIndex === d)
+        const dayChecklist = safeTaskChecklist
+          .filter((c) => c && c.dayIndex === d)
           .map(({ id, text, done }) => ({ id, text, done }));
 
         const defaultName =
@@ -323,8 +359,8 @@ export function migrateUnifiedSessionsAndSeries(
     }
 
     // Keep only unassigned backlog items on task.checklist (dayIndex items now live on their Sessions)
-    const remainingBacklog = (task.checklist ?? []).filter((c) => !c.dayIndex);
-    if (remainingBacklog.length !== (task.checklist ?? []).length || task.plannedDays !== totalDays) {
+    const remainingBacklog = safeTaskChecklist.filter((c) => c && !c.dayIndex);
+    if (remainingBacklog.length !== safeTaskChecklist.length || task.plannedDays !== totalDays) {
       changed = true;
       nextTasks.push({
         ...task,
@@ -347,8 +383,8 @@ function runLegacyRevisionMigrationOnce(): void {
   try {
     if (window.localStorage.getItem(KEYS.legacyRevCleanedV501)) return;
     window.localStorage.setItem(KEYS.legacyRevCleanedV501, '1');
-    const storedSlots = safeRead<TimetableSlot[]>(KEYS.slots, []);
-    const storedTasks = safeRead<StudyTask[]>(KEYS.tasks, []);
+    const storedSlots = safeReadArray<TimetableSlot>(KEYS.slots, []);
+    const storedTasks = safeReadArray<StudyTask>(KEYS.tasks, []);
     if (storedSlots.length === 0 && storedTasks.length === 0) return;
     const cleaned = stripLegacyThreeDayRevisionData(storedSlots, storedTasks);
     if (cleaned.removedSlotsCount > 0) {
@@ -366,8 +402,8 @@ function runUnifiedSessionsMigrationOnce(): void {
   try {
     if (window.localStorage.getItem(KEYS.unifiedSessionsV503)) return;
     window.localStorage.setItem(KEYS.unifiedSessionsV503, '1');
-    const storedSlots = safeRead<TimetableSlot[]>(KEYS.slots, []);
-    const storedTasks = safeRead<StudyTask[]>(KEYS.tasks, []);
+    const storedSlots = safeReadArray<TimetableSlot>(KEYS.slots, []);
+    const storedTasks = safeReadArray<StudyTask>(KEYS.tasks, []);
     if (storedSlots.length === 0 && storedTasks.length === 0) return;
     const migrated = migrateUnifiedSessionsAndSeries(storedSlots, storedTasks);
     if (migrated.changed) {
@@ -390,7 +426,7 @@ export function loadSlots(): TimetableSlot[] {
       return cleanSlots;
     }
 
-    const stored = safeRead<TimetableSlot[]>(KEYS.slots, []);
+    const stored = safeReadArray<TimetableSlot>(KEYS.slots, []);
     const patched = window.localStorage.getItem(KEYS.commutePatchV223);
     if (!patched && stored.length > 0) {
       const updated = stored.map((slot) => {
@@ -434,11 +470,11 @@ export function loadSlots(): TimetableSlot[] {
     }
     runLegacyRevisionMigrationOnce();
     runUnifiedSessionsMigrationOnce();
-    return safeRead<TimetableSlot[]>(KEYS.slots, []);
+    return safeReadArray<TimetableSlot>(KEYS.slots, []);
   } catch {
     // Fallback below
   }
-  return safeRead<TimetableSlot[]>(KEYS.slots, []);
+  return safeReadArray<TimetableSlot>(KEYS.slots, []);
 }
 
 export function saveSlots(slots: TimetableSlot[]): void {
@@ -491,7 +527,7 @@ export function saveFridayAnchor(anchor: FridayAnchor): void {
 }
 
 export function loadFridayOverrides(): FridayWeekOverrides {
-  return safeRead<FridayWeekOverrides>(KEYS.fridayOverrides, {});
+  return safeReadObject<FridayWeekOverrides>(KEYS.fridayOverrides, {});
 }
 
 export function saveFridayOverrides(overrides: FridayWeekOverrides): void {
@@ -499,7 +535,7 @@ export function saveFridayOverrides(overrides: FridayWeekOverrides): void {
 }
 
 export function loadPapers(): PaperEntry[] {
-  return safeRead<PaperEntry[]>(KEYS.papers, []);
+  return safeReadArray<PaperEntry>(KEYS.papers, []);
 }
 
 export function savePapers(papers: PaperEntry[]): void {
@@ -507,7 +543,7 @@ export function savePapers(papers: PaperEntry[]): void {
 }
 
 export function loadDailyLogs(): Record<string, DayCompletionLog> {
-  return safeRead<Record<string, DayCompletionLog>>(KEYS.dailyLogs, {});
+  return safeReadObject<Record<string, DayCompletionLog>>(KEYS.dailyLogs, {});
 }
 
 export function saveDailyLogs(logs: Record<string, DayCompletionLog>): void {
@@ -517,7 +553,7 @@ export function saveDailyLogs(logs: Record<string, DayCompletionLog>): void {
 export function loadTasks(): StudyTask[] {
   runLegacyRevisionMigrationOnce();
   runUnifiedSessionsMigrationOnce();
-  return safeRead<StudyTask[]>(KEYS.tasks, []);
+  return safeReadArray<StudyTask>(KEYS.tasks, []);
 }
 
 export function saveTasks(tasks: StudyTask[]): void {
@@ -525,7 +561,7 @@ export function saveTasks(tasks: StudyTask[]): void {
 }
 
 export function loadMissedLessons(): MissedLessonItem[] {
-  return safeRead<MissedLessonItem[]>(KEYS.missed, []);
+  return safeReadArray<MissedLessonItem>(KEYS.missed, []);
 }
 
 export function saveMissedLessons(items: MissedLessonItem[]): void {
@@ -533,7 +569,7 @@ export function saveMissedLessons(items: MissedLessonItem[]): void {
 }
 
 export function loadUnitCoveredMap(): Record<string, boolean> {
-  return safeRead<Record<string, boolean>>(KEYS.unitCovered, {});
+  return safeReadObject<Record<string, boolean>>(KEYS.unitCovered, {});
 }
 
 export function saveUnitCoveredMap(map: Record<string, boolean>): void {
@@ -541,7 +577,8 @@ export function saveUnitCoveredMap(map: Record<string, boolean>): void {
 }
 
 export function loadThemeDark(): boolean {
-  return safeRead<boolean>(KEYS.theme, true);
+  const val = safeRead<unknown>(KEYS.theme, true);
+  return typeof val === 'boolean' ? val : true;
 }
 
 export function saveThemeDark(isDark: boolean): void {
@@ -549,7 +586,8 @@ export function saveThemeDark(isDark: boolean): void {
 }
 
 export function loadManualLockUntil(): number {
-  return safeRead<number>(KEYS.manualLockUntil, 0);
+  const val = safeRead<unknown>(KEYS.manualLockUntil, 0);
+  return typeof val === 'number' && Number.isFinite(val) ? val : 0;
 }
 
 export function saveManualLockUntil(timestampMs: number): void {
@@ -557,7 +595,7 @@ export function saveManualLockUntil(timestampMs: number): void {
 }
 
 export function loadNotifiedKeys(): Record<string, boolean> {
-  return safeRead<Record<string, boolean>>(KEYS.notifiedSlots, {});
+  return safeReadObject<Record<string, boolean>>(KEYS.notifiedSlots, {});
 }
 
 export function saveNotifiedKeys(keys: Record<string, boolean>): void {
@@ -565,8 +603,9 @@ export function saveNotifiedKeys(keys: Record<string, boolean>): void {
 }
 
 export function loadGlassTransparency(): number {
-  const val = safeRead<number>(KEYS.glassTransparency, 72);
-  return Math.max(0, Math.min(100, Number.isFinite(val) ? val : 72));
+  const val = safeRead<unknown>(KEYS.glassTransparency, 72);
+  const num = typeof val === 'number' && Number.isFinite(val) ? val : 72;
+  return Math.max(0, Math.min(100, num));
 }
 
 export function saveGlassTransparency(val: number): void {
@@ -574,7 +613,8 @@ export function saveGlassTransparency(val: number): void {
 }
 
 export function loadCalmBackdrop(): boolean {
-  return safeRead<boolean>(KEYS.calmBackdrop, true);
+  const val = safeRead<unknown>(KEYS.calmBackdrop, true);
+  return typeof val === 'boolean' ? val : true;
 }
 
 export function saveCalmBackdrop(calm: boolean): void {
@@ -584,20 +624,40 @@ export function saveCalmBackdrop(calm: boolean): void {
 export function loadProgressionState(): ProgressionState {
   const fallback = createDefaultProgressionState();
   const hasStored = Boolean(window.localStorage.getItem(KEYS.progression));
-  const stored = safeRead<Partial<ProgressionState>>(KEYS.progression, {});
+  const stored = safeReadObject<Record<string, unknown>>(KEYS.progression, {}) as Partial<ProgressionState>;
+  const isObj = (v: unknown): v is Record<string, never> =>
+    Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
   return {
     ...fallback,
     ...stored,
-    unlockedAbilities: stored.unlockedAbilities ?? {},
-    checkIns: stored.checkIns ?? {},
-    rewardedEntities: stored.rewardedEntities ?? {},
-    claimedBounties: stored.claimedBounties ?? {},
-    ownedArtifacts: stored.ownedArtifacts ?? {},
+    xp: typeof stored.xp === 'number' && Number.isFinite(stored.xp) ? stored.xp : fallback.xp,
+    crystals:
+      typeof stored.crystals === 'number' && Number.isFinite(stored.crystals)
+        ? stored.crystals
+        : fallback.crystals,
+    unlockedAbilities: isObj(stored.unlockedAbilities) ? stored.unlockedAbilities : {},
+    checkIns: isObj(stored.checkIns) ? stored.checkIns : {},
+    rewardedEntities: isObj(stored.rewardedEntities) ? stored.rewardedEntities : {},
+    claimedBounties: isObj(stored.claimedBounties) ? stored.claimedBounties : {},
+    ownedArtifacts: isObj(stored.ownedArtifacts) ? stored.ownedArtifacts : {},
     equippedArtifact: stored.equippedArtifact ?? null,
-    ownedRingSkins: { classic: true, ...(stored.ownedRingSkins ?? {}) },
-    ownedCrestFrames: { none: true, ...(stored.ownedCrestFrames ?? {}) },
-    pardonScrollCharges: typeof stored.pardonScrollCharges === 'number' ? stored.pardonScrollCharges : 0,
-    hourglassCharges: typeof stored.hourglassCharges === 'number' ? stored.hourglassCharges : 0,
+    ownedRingSkins: {
+      classic: true,
+      ...(isObj(stored.ownedRingSkins) ? stored.ownedRingSkins : {}),
+    },
+    ownedCrestFrames: {
+      none: true,
+      ...(isObj(stored.ownedCrestFrames) ? stored.ownedCrestFrames : {}),
+    },
+    pardonScrollCharges:
+      typeof stored.pardonScrollCharges === 'number' && Number.isFinite(stored.pardonScrollCharges)
+        ? stored.pardonScrollCharges
+        : 0,
+    hourglassCharges:
+      typeof stored.hourglassCharges === 'number' && Number.isFinite(stored.hourglassCharges)
+        ? stored.hourglassCharges
+        : 0,
     xpRulesVersion:
       typeof stored.xpRulesVersion === 'number'
         ? stored.xpRulesVersion
@@ -617,11 +677,15 @@ export function saveProgressionState(state: ProgressionState): void {
 }
 
 export function loadStudioConfig(): AppearanceStudioConfig {
-  const stored = safeRead<Partial<AppearanceStudioConfig>>(KEYS.studio, {});
+  const stored = safeReadObject<Record<string, unknown>>(KEYS.studio, {}) as Partial<AppearanceStudioConfig>;
+  const rawKindIcons =
+    stored.kindIcons && typeof stored.kindIcons === 'object' && !Array.isArray(stored.kindIcons)
+      ? stored.kindIcons
+      : {};
   return {
     ...DEFAULT_STUDIO_CONFIG,
     ...stored,
-    kindIcons: { ...(DEFAULT_STUDIO_CONFIG.kindIcons ?? {}), ...(stored.kindIcons ?? {}) },
+    kindIcons: { ...(DEFAULT_STUDIO_CONFIG.kindIcons ?? {}), ...rawKindIcons },
   };
 }
 
@@ -630,7 +694,7 @@ export function saveStudioConfig(studio: AppearanceStudioConfig): void {
 }
 
 export function loadSeriesTemplates(): SeriesTemplate[] {
-  return safeRead<SeriesTemplate[]>(KEYS.seriesTemplates, []);
+  return safeReadArray<SeriesTemplate>(KEYS.seriesTemplates, []);
 }
 
 export function saveSeriesTemplates(templates: SeriesTemplate[]): void {

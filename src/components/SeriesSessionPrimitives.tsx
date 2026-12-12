@@ -32,6 +32,14 @@ import {
   TimetableSlot,
 } from '../types';
 import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes, getSessionIntervalMinutes } from '../utils/timeUtils';
+import {
+  CrystalBoltIcon,
+  CrystalCommuteIcon,
+  CrystalFlameIcon,
+  CrystalLockIcon,
+  CrystalStarIcon,
+  CustomGlyphIcon,
+} from './CrystalIcons';
 import { CrystalSheet } from './FluidControls';
 
 /* =====================================================================
@@ -482,11 +490,13 @@ export function SeriesCheckButton({
       }
     >
       {done ? (
-        <span className="text-[11px] font-bold leading-none">
-          {styleType === 'star' ? '★' : '✓'}
-        </span>
+        styleType === 'star' ? (
+          <CrystalStarIcon filled className="h-3.5 w-3.5" />
+        ) : (
+          <Check className="h-3.5 w-3.5 stroke-[3]" />
+        )
       ) : styleType === 'star' ? (
-        <span className="text-[11px] opacity-40">☆</span>
+        <CrystalStarIcon filled={false} className="h-3.5 w-3.5 opacity-45" />
       ) : null}
     </button>
   );
@@ -543,23 +553,23 @@ export const SessionBlockContent = memo(function SessionBlockContent({
   const checklistRatio = checklistTotal > 0 ? checklistDone / checklistTotal : 0;
 
   // Build ordered badge pool, cap to max 2 visible + "+N" overflow
-  const badges: string[] = [];
+  const badges: Array<{ id: string; label: string; icon?: 'lock' | 'commute' | 'bolt'; isSeries?: boolean }> = [];
   if (kind === 'recording' && slot.playbackSpeed && slot.playbackSpeed !== 1) {
-    badges.push(`${slot.playbackSpeed}×`);
+    badges.push({ id: 'speed', label: `${slot.playbackSpeed}×` });
   }
   if (showAutoLock && slot.autoBlock && !school) {
-    badges.push('🔒 Lock');
+    badges.push({ id: 'lock', label: 'Lock', icon: 'lock' });
   }
   if (showSeriesRail && slot.seriesOrder && totalSeriesSessions) {
-    badges.push(`S${slot.seriesOrder}/${totalSeriesSessions}`);
+    badges.push({ id: 'series', label: `S${slot.seriesOrder}/${totalSeriesSessions}`, isSeries: true });
   } else if (showSeriesRail && slot.seriesDayIndex) {
-    badges.push(`S${slot.seriesDayIndex}`);
+    badges.push({ id: 'series', label: `S${slot.seriesDayIndex}`, isSeries: true });
   }
   if (slot.mode === 'physical' && !school) {
-    badges.push('🚗 Physical');
+    badges.push({ id: 'commute', label: 'Physical', icon: 'commute' });
   }
   if (slot.doubleOrNothing) {
-    badges.push('⚡ 2× Risk');
+    badges.push({ id: 'risk', label: '2× Risk', icon: 'bolt' });
   }
 
   const visibleBadges = badges.slice(0, 2);
@@ -579,8 +589,12 @@ export const SessionBlockContent = memo(function SessionBlockContent({
             className="mt-0.5 h-4 w-1 shrink-0 rounded-full"
             style={{ backgroundColor: accentHex }}
           />
-          <span className="shrink-0 text-sm leading-none" aria-hidden="true">
-            {school ? '🏫' : iconGlyph}
+          <span className="mt-0.5 inline-flex shrink-0 items-center" aria-hidden="true">
+            <CustomGlyphIcon
+              glyph={school ? 'school' : iconGlyph}
+              fallbackKind={school ? 'school' : kind}
+              className="h-4 w-4"
+            />
           </span>
           <div className="min-w-0 flex-1">
             <p
@@ -659,20 +673,23 @@ export const SessionBlockContent = memo(function SessionBlockContent({
         <div className="flex flex-wrap items-center gap-1">
           {visibleBadges.map((b) => (
             <button
-              key={b}
+              key={b.id}
               type="button"
-              disabled={!(b.startsWith('S') && onSeriesJump)}
+              disabled={!(b.isSeries && onSeriesJump)}
               onClick={(e) => {
-                if (b.startsWith('S') && onSeriesJump) {
+                if (b.isSeries && onSeriesJump) {
                   e.stopPropagation();
                   onSeriesJump();
                 }
               }}
-              className={`rounded-full border border-blue-950/10 bg-white/55 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#07142B]/85 dark:border-sky-300/20 dark:bg-sky-950/50 dark:text-sky-100 ${
-                b.startsWith('S') && onSeriesJump ? 'hover:bg-blue-500/20' : ''
+              className={`inline-flex items-center gap-1 rounded-full border border-blue-950/10 bg-white/55 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#07142B]/85 dark:border-sky-300/20 dark:bg-sky-950/50 dark:text-sky-100 ${
+                b.isSeries && onSeriesJump ? 'hover:bg-blue-500/20' : ''
               }`}
             >
-              {b}
+              {b.icon === 'lock' && <CrystalLockIcon className="h-2.5 w-2.5" />}
+              {b.icon === 'commute' && <CrystalCommuteIcon className="h-2.5 w-2.5" />}
+              {b.icon === 'bolt' && <CrystalBoltIcon className="h-2.5 w-2.5" />}
+              <span>{b.label}</span>
             </button>
           ))}
           {overflowCount > 0 && (
@@ -762,9 +779,21 @@ export function SeriesShareCardModal({
     ctx.font = 'bold 20px sans-serif';
     ctx.fillText(`THIS WEEK · ${rarity.toUpperCase()} SERIES VICTORY`, 56, 78);
 
+    // Draw crisp vector diamond crest instead of emoji
+    ctx.save();
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.moveTo(74, 118);
+    ctx.lineTo(90, 136);
+    ctx.lineTo(74, 154);
+    ctx.lineTo(58, 136);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 42px sans-serif';
-    ctx.fillText(`${task.iconEmoji ?? '🎯'} ${task.title.slice(0, 34)}`, 56, 150);
+    ctx.font = 'bold 40px sans-serif';
+    ctx.fillText(task.title.slice(0, 34), 104, 150);
 
     ctx.fillStyle = '#E0F2FE';
     ctx.font = '24px sans-serif';
@@ -778,7 +807,7 @@ export function SeriesShareCardModal({
       { label: 'SESSIONS', val: `${sessionsCompleted}/${totalSessions}` },
       { label: 'FOCUSED TIME', val: formatDuration(totalMinutes) },
       { label: 'XP GAINED', val: `+${xpEarned} XP` },
-      { label: 'SERIES STREAK', val: `🔥 ${Math.max(1, streakCount)}` },
+      { label: 'SERIES STREAK', val: `${Math.max(1, streakCount)} Streak` },
     ];
     boxes.forEach((b, idx) => {
       const bx = 56 + idx * 214;
@@ -789,13 +818,13 @@ export function SeriesShareCardModal({
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText(b.label, bx + 18, by + 38);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 30px sans-serif';
+      ctx.font = 'bold 28px sans-serif';
       ctx.fillText(b.val, bx + 18, by + 90);
     });
 
     ctx.fillStyle = 'rgba(255,255,255,0.68)';
     ctx.font = '18px sans-serif';
-    ctx.fillText(`Completed ${new Date().toLocaleDateString()} · This Week v5.9.9`, 56, 470);
+    ctx.fillText(`Completed ${new Date().toLocaleDateString()} · This Week v6.0.0`, 56, 470);
 
     const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
@@ -828,8 +857,9 @@ export function SeriesShareCardModal({
           <span>{subjMeta.name}</span>
           <span>{rarity} Boss Series</span>
         </div>
-        <h3 className="mt-2 text-lg font-bold leading-snug">
-          {task.iconEmoji ?? '🏆'} {task.title}
+        <h3 className="mt-2 flex items-center gap-2 text-lg font-bold leading-snug">
+          <CustomGlyphIcon glyph={task.iconEmoji ?? 'glyph:trophy'} fallbackKind="study" className="h-5 w-5" />
+          <span>{task.title}</span>
         </h3>
         {task.tagline && <p className="mt-1 text-xs text-sky-100/80">{task.tagline}</p>}
 
@@ -854,8 +884,9 @@ export function SeriesShareCardModal({
           </div>
           <div className="rounded-2xl bg-white/12 p-3">
             <p className="text-[10px] font-semibold uppercase text-sky-200">Series Streak</p>
-            <p className="mt-0.5 tabular-nums text-base font-bold">
-              🔥 {Math.max(1, streakCount)} in a row
+            <p className="mt-0.5 inline-flex items-center gap-1.5 tabular-nums text-base font-bold">
+              <CrystalFlameIcon className="h-4 w-4" />
+              <span>{Math.max(1, streakCount)} in a row</span>
             </p>
           </div>
         </div>
@@ -930,9 +961,19 @@ export function PreflightBanner({
             {deadlineSummary}
           </span>
         )}
-        {loadWarning && <span>· ⚡ {loadWarning}</span>}
+        {loadWarning && (
+          <span className="inline-flex items-center gap-1">
+            <span>·</span>
+            <CrystalBoltIcon className="h-3 w-3" />
+            <span>{loadWarning}</span>
+          </span>
+        )}
         {prereqWarning && (
-          <span className="text-amber-700 dark:text-amber-300">· 🔒 {prereqWarning}</span>
+          <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+            <span>·</span>
+            <CrystalLockIcon className="h-3 w-3" />
+            <span>{prereqWarning}</span>
+          </span>
         )}
       </div>
     </div>

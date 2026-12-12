@@ -50,6 +50,7 @@ import {
   getSlotGlassClass,
   getSlotVisualMeta,
   isSchoolSlot,
+  resolveSlotSessionKind,
   SCHOOL_VISUAL_META,
   SELF_STUDY_SESSION_KINDS,
   SESSION_KIND_META,
@@ -133,7 +134,12 @@ import {
   getSessionIntervalWindow,
   toMinutes,
 } from '../utils/timeUtils';
-import { CrystalHourglassIcon, CrystalWandIcon } from './CrystalIcons';
+import {
+  CrystalGemIcon,
+  CrystalHourglassIcon,
+  CrystalWandIcon,
+  CustomGlyphIcon,
+} from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
@@ -2122,15 +2128,18 @@ export const DayView = memo(function DayView({
                     <span>Beat Last Week Grind</span>
                   </span>
                   <span
-                    className={`tabular-nums rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                    className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                       weeklyGrindDuel.beaten
                         ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                         : 'bg-blue-500/15 text-blue-700 dark:text-cyan-300'
                     }`}
                   >
-                    {weeklyGrindDuel.beaten
-                      ? `Won +${weeklyGrindDuel.rewardXp} XP · +${weeklyGrindDuel.rewardCry}💎`
-                      : `+${weeklyGrindDuel.rewardXp} XP · +${weeklyGrindDuel.rewardCry}💎`}
+                    <span>
+                      {weeklyGrindDuel.beaten
+                        ? `Won +${weeklyGrindDuel.rewardXp} XP · +${weeklyGrindDuel.rewardCry}`
+                        : `+${weeklyGrindDuel.rewardXp} XP · +${weeklyGrindDuel.rewardCry}`}
+                    </span>
+                    <CrystalGemIcon className="h-3 w-3" />
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2">
@@ -2163,8 +2172,8 @@ export const DayView = memo(function DayView({
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-[#0B234A]/60 dark:text-sky-200/70">
                     Top Subject
                   </p>
-                  <p className={`mt-1 text-sm font-bold ${SUBJECT_META[currentWeekTelemetry.topSubject].text}`}>
-                    {SUBJECT_META[currentWeekTelemetry.topSubject].name}
+                  <p className={`mt-1 text-sm font-bold ${(SUBJECT_META[currentWeekTelemetry.topSubject] ?? SUBJECT_META.other).text}`}>
+                    {(SUBJECT_META[currentWeekTelemetry.topSubject] ?? SUBJECT_META.other).name}
                   </p>
                   <p className="tabular-nums text-[10.5px] text-[#0B234A]/65 dark:text-sky-200/70">
                     {formatDuration(currentWeekTelemetry.perSubject[currentWeekTelemetry.topSubject].planned)} this week
@@ -2231,8 +2240,8 @@ export const DayView = memo(function DayView({
                   <span className="tabular-nums font-semibold text-[#0B234A]/80 dark:text-sky-100/85">
                     Bio {currentWeekTelemetry.shares.biology}% · Phy {currentWeekTelemetry.shares.physics}% · Chem{' '}
                     {currentWeekTelemetry.shares.chemistry}% · Focus:{' '}
-                    <strong className={SUBJECT_META[currentWeekTelemetry.weakestSubject].text}>
-                      {SUBJECT_META[currentWeekTelemetry.weakestSubject].short}
+                    <strong className={(SUBJECT_META[currentWeekTelemetry.weakestSubject] ?? SUBJECT_META.other).text}>
+                      {(SUBJECT_META[currentWeekTelemetry.weakestSubject] ?? SUBJECT_META.other).short}
                     </strong>
                   </span>
                 ) : (
@@ -2302,15 +2311,18 @@ export const DayView = memo(function DayView({
                     <span>Beat {dailyGrindDuel.baselineLabel}</span>
                   </span>
                   <span
-                    className={`tabular-nums rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                    className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                       dailyGrindDuel.beaten
                         ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                         : 'bg-blue-500/15 text-blue-700 dark:text-cyan-300'
                     }`}
                   >
-                    {dailyGrindDuel.beaten
-                      ? `Won +${dailyGrindDuel.rewardXp} XP · +${dailyGrindDuel.rewardCry}💎`
-                      : `+${dailyGrindDuel.rewardXp} XP · +${dailyGrindDuel.rewardCry}💎`}
+                    <span>
+                      {dailyGrindDuel.beaten
+                        ? `Won +${dailyGrindDuel.rewardXp} XP · +${dailyGrindDuel.rewardCry}`
+                        : `+${dailyGrindDuel.rewardXp} XP · +${dailyGrindDuel.rewardCry}`}
+                    </span>
+                    <CrystalGemIcon className="h-3 w-3" />
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2">
@@ -2577,8 +2589,12 @@ export const DayView = memo(function DayView({
                                 className="inline-block h-3 w-1 shrink-0 rounded-full"
                                 style={{ backgroundColor: slot.accentColorOverride || meta.accentHex }}
                               />
-                              <span className="shrink-0 text-xs" aria-hidden="true">
-                                {schoolSlot ? '🏫' : kindGlyph}
+                              <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+                                <CustomGlyphIcon
+                                  glyph={schoolSlot ? 'school' : kindGlyph}
+                                  fallbackKind={schoolSlot ? 'school' : resolveSlotSessionKind(slot)}
+                                  className="h-3.5 w-3.5"
+                                />
                               </span>
                               <p
                                 className={`truncate text-xs font-semibold text-[#07142B] dark:text-white ${

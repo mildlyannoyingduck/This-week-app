@@ -65,6 +65,13 @@ import {
   buildTemplateFromSeries,
 } from '../utils/seriesTemplates';
 import { formatDuration, formatTime12h, getDurationMinutes, getEffectiveDurationMinutes } from '../utils/timeUtils';
+import {
+  CrystalBoltIcon,
+  CrystalFlameIcon,
+  CrystalMedalIcon,
+  CrystalStarIcon,
+  CustomGlyphIcon,
+} from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { RegularSlotDetailSheet } from './RegularSlotDetailSheet';
 import { SeriesRing } from './SeriesSessionPrimitives';
@@ -1246,8 +1253,9 @@ export const PlannerView = memo(function PlannerView({
                       : `${item.activeCount} active tasks`}
                   </p>
                   {item.masteryTier.tier > 0 && (
-                    <p className="mt-0.5 truncate text-[10px] font-bold text-amber-600 dark:text-amber-300">
-                      🏅 {item.masteryTier.title}
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                      <CrystalMedalIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.masteryTier.title}</span>
                     </p>
                   )}
                 </div>
@@ -1910,15 +1918,22 @@ export const PlannerView = memo(function PlannerView({
                                 </span>
                               )}
                               {momentum.streakCount > 1 && (
-                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">
-                                  🔥 {momentum.streakCount} in a row
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600 dark:text-amber-300">
+                                  <CrystalFlameIcon className="h-3 w-3 shrink-0" />
+                                  <span>{momentum.streakCount} in a row</span>
                                 </span>
                               )}
                               <span className={`font-semibold ${imp.text}`}>{imp.short}</span>
                             </div>
 
                             <p className="mt-1 flex items-center gap-1.5 text-base font-bold tracking-tight text-[#07142B] dark:text-white sm:text-lg">
-                              {task.iconEmoji && <span>{task.iconEmoji}</span>}
+                              {task.iconEmoji && (
+                                <CustomGlyphIcon
+                                  glyph={task.iconEmoji}
+                                  fallbackKind="study"
+                                  className="h-4.5 w-4.5 shrink-0"
+                                />
+                              )}
                               <span className="truncate">{task.title}</span>
                             </p>
 
@@ -2009,7 +2024,10 @@ export const PlannerView = memo(function PlannerView({
                                                 : 'text-[#0B234A]/50 dark:text-sky-200/55'
                                     }`}
                                   >
-                                    {entry?.status === 'completed' ? '✓ ' : ''}S{dayNum}
+                                    {entry?.status === 'completed' && (
+                                      <Check className="mr-0.5 inline h-3 w-3 stroke-[2.5]" />
+                                    )}
+                                    S{dayNum}
                                     {entry?.slot.title
                                       ? `: ${entry.slot.title.length > 16 ? `${entry.slot.title.slice(0, 16)}…` : entry.slot.title}`
                                       : ''}
@@ -2255,9 +2273,16 @@ export const PlannerView = memo(function PlannerView({
                           if (!newTitle.trim()) setNewTitle(tpl.name);
                         }
                       }}
-                      className="text-left whitespace-nowrap"
+                      className="inline-flex items-center gap-1 whitespace-nowrap text-left"
                     >
-                      {tpl.isBuiltIn ? '⚡' : '⭐'} {tpl.name} ({tpl.sessions.length})
+                      {tpl.isBuiltIn ? (
+                        <CrystalBoltIcon className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <CrystalStarIcon className="h-3 w-3 shrink-0" />
+                      )}
+                      <span>
+                        {tpl.name} ({tpl.sessions.length})
+                      </span>
                     </button>
                     {!tpl.isBuiltIn && onDeleteUserTemplate && (
                       <button

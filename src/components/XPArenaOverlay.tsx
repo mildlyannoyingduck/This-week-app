@@ -78,6 +78,7 @@ import {
   GRIND_REWARDS,
 } from '../utils/studyGrades';
 import { formatDuration } from '../utils/timeUtils';
+import { CrystalGemIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidAccordion, useBodyScrollLock } from './FluidControls';
 import { LEAGUE_AURA_STYLE, LeagueCrest } from './LeagueCrest';
 import { VaultObjectArt } from './VaultObjectArt';
@@ -739,35 +740,42 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                         / {formatDuration(grindTelemetry.dailyDuel.targetMins)}
                       </span>
                       <span
-                        className={`font-bold ${
+                        className={`inline-flex items-center gap-1 font-bold ${
                           beatDayClaimed
                             ? 'text-emerald-700 dark:text-emerald-300'
                             : 'text-blue-700 dark:text-cyan-300'
                         }`}
                       >
-                        {beatDayClaimed
-                          ? `Credited +${GRIND_REWARDS.beatYesterdayXp} XP · +${GRIND_REWARDS.beatYesterdayCry}💎`
-                          : `+${GRIND_REWARDS.beatYesterdayXp} XP · +${GRIND_REWARDS.beatYesterdayCry}💎`}
+                        <span>
+                          {beatDayClaimed ? 'Credited ' : ''}+{GRIND_REWARDS.beatYesterdayXp} XP · +{GRIND_REWARDS.beatYesterdayCry}
+                        </span>
+                        <CrystalGemIcon className="h-3 w-3 shrink-0" />
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold">
                       <span
-                        className={`rounded-full px-2 py-0.5 ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                           dayAClaimed
                             ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                             : 'ios-glass-control text-[#0B234A]/70 dark:text-sky-200/75'
                         }`}
                       >
-                        {dayAClaimed ? '✓ ' : ''}Grade A (+{GRIND_REWARDS.dailyGradeAXp} XP · +{GRIND_REWARDS.dailyGradeACry}💎)
+                        {dayAClaimed && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        <span>Grade A (+{GRIND_REWARDS.dailyGradeAXp} XP · +{GRIND_REWARDS.dailyGradeACry}</span>
+                        <CrystalGemIcon className="h-2.5 w-2.5 shrink-0" />
+                        <span>)</span>
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                           daySClaimed
                             ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200'
                             : 'ios-glass-control text-[#0B234A]/70 dark:text-sky-200/75'
                         }`}
                       >
-                        {daySClaimed ? '✓ ' : ''}Grade S (+{GRIND_REWARDS.dailyGradeSXp} XP · +{GRIND_REWARDS.dailyGradeSCry}💎)
+                        {daySClaimed && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        <span>Grade S (+{GRIND_REWARDS.dailyGradeSXp} XP · +{GRIND_REWARDS.dailyGradeSCry}</span>
+                        <CrystalGemIcon className="h-2.5 w-2.5 shrink-0" />
+                        <span>)</span>
                       </span>
                     </div>
                   </div>
@@ -798,35 +806,42 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                         / {formatDuration(grindTelemetry.weeklyDuel.targetMins)}
                       </span>
                       <span
-                        className={`font-bold ${
+                        className={`inline-flex items-center gap-1 font-bold ${
                           beatWeekClaimed
                             ? 'text-emerald-700 dark:text-emerald-300'
                             : 'text-blue-700 dark:text-cyan-300'
                         }`}
                       >
-                        {beatWeekClaimed
-                          ? `Credited +${GRIND_REWARDS.beatWeekXp} XP · +${GRIND_REWARDS.beatWeekCry}💎`
-                          : `+${GRIND_REWARDS.beatWeekXp} XP · +${GRIND_REWARDS.beatWeekCry}💎`}
+                        <span>
+                          {beatWeekClaimed ? 'Credited ' : ''}+{GRIND_REWARDS.beatWeekXp} XP · +{GRIND_REWARDS.beatWeekCry}
+                        </span>
+                        <CrystalGemIcon className="h-3 w-3 shrink-0" />
                       </span>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold">
                       <span
-                        className={`rounded-full px-2 py-0.5 ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                           weekAClaimed
                             ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                             : 'ios-glass-control text-[#0B234A]/70 dark:text-sky-200/75'
                         }`}
                       >
-                        {weekAClaimed ? '✓ ' : ''}Wk A (+{GRIND_REWARDS.weeklyGradeAXp} XP · +{GRIND_REWARDS.weeklyGradeACry}💎)
+                        {weekAClaimed && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        <span>Wk A (+{GRIND_REWARDS.weeklyGradeAXp} XP · +{GRIND_REWARDS.weeklyGradeACry}</span>
+                        <CrystalGemIcon className="h-2.5 w-2.5 shrink-0" />
+                        <span>)</span>
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                           weekSClaimed
                             ? 'bg-amber-500/25 text-amber-800 dark:text-amber-200'
                             : 'ios-glass-control text-[#0B234A]/70 dark:text-sky-200/75'
                         }`}
                       >
-                        {weekSClaimed ? '✓ ' : ''}Wk S (+{GRIND_REWARDS.weeklyGradeSXp} XP · +{GRIND_REWARDS.weeklyGradeSCry}💎)
+                        {weekSClaimed && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        <span>Wk S (+{GRIND_REWARDS.weeklyGradeSXp} XP · +{GRIND_REWARDS.weeklyGradeSCry}</span>
+                        <CrystalGemIcon className="h-2.5 w-2.5 shrink-0" />
+                        <span>)</span>
                       </span>
                     </div>
                   </div>
@@ -899,15 +914,17 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                             onClick={() => {
                               haptics.success();
                               onClaimBounty(b);
-                              pushToast(`Claimed +${b.rewardXp} XP & +${b.rewardCrystals}💎!`);
+                              pushToast(`Claimed +${b.rewardXp} XP & +${b.rewardCrystals} Crystals!`);
                             }}
-                            className="min-h-[36px] shrink-0 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 text-xs font-bold text-white shadow-md transition-transform active:scale-95"
+                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 text-xs font-bold text-white shadow-md transition-transform active:scale-95"
                           >
-                            Claim +{b.rewardXp} XP · +{b.rewardCrystals}💎
+                            <span>Claim +{b.rewardXp} XP · +{b.rewardCrystals}</span>
+                            <CrystalGemIcon className="h-3.5 w-3.5 shrink-0" />
                           </button>
                         ) : (
-                          <span className="ios-glass-control tabular-nums shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold text-[#0B234A]/75 dark:text-sky-200/80">
-                            +{b.rewardXp} XP · +{b.rewardCrystals}💎
+                          <span className="ios-glass-control tabular-nums inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold text-[#0B234A]/75 dark:text-sky-200/80">
+                            <span>+{b.rewardXp} XP · +{b.rewardCrystals}</span>
+                            <CrystalGemIcon className="h-3 w-3 shrink-0" />
                           </span>
                         )}
                       </div>
@@ -960,37 +977,43 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                       {
                         label: 'Self-Study (30m / 1h / 2h / 3h)',
                         xp: `+${computeProgressiveSelfStudyXp(30)} / +${computeProgressiveSelfStudyXp(60)} / +${computeProgressiveSelfStudyXp(120)} / +${computeProgressiveSelfStudyXp(180)} XP`,
-                        cry: '+40%💎',
+                        cry: '+40%',
+                        hasCrystal: true,
                         good: true,
                       },
                       {
                         label: 'Deep Focus 4h+ (Uncapped)',
                         xp: `+${computeProgressiveSelfStudyXp(240)} XP (4h)`,
-                        cry: `+${crystalsFromXp(computeProgressiveSelfStudyXp(240))}💎`,
+                        cry: `+${crystalsFromXp(computeProgressiveSelfStudyXp(240))}`,
+                        hasCrystal: true,
                         good: true,
                       },
                       {
                         label: 'Missed Recording / Class',
                         xp: '+13 / +11 XP per 30m',
                         cry: '+10 Physical',
+                        hasCrystal: false,
                         good: true,
                       },
                       {
                         label: 'Checklist Sub-Step / Syllabus Unit',
                         xp: `+${XP_VALUES.checklistSubItem} / +${XP_VALUES.unitCovered} XP`,
-                        cry: `+${CRYSTAL_VALUES.checklistSubItem} / +${CRYSTAL_VALUES.unitCovered}💎`,
+                        cry: `+${CRYSTAL_VALUES.checklistSubItem} / +${CRYSTAL_VALUES.unitCovered}`,
+                        hasCrystal: true,
                         good: true,
                       },
                       {
                         label: 'Past Paper / Mistake Review',
                         xp: `+${XP_VALUES.paperLog} / +${XP_VALUES.paperReview} XP`,
-                        cry: `+${crystalsFromXp(XP_VALUES.paperLog)}💎`,
+                        cry: `+${crystalsFromXp(XP_VALUES.paperLog)}`,
+                        hasCrystal: true,
                         good: true,
                       },
                       {
                         label: '1st Miss / Second Miss',
                         xp: '-20..-75 / -45..-140 XP',
                         cry: 'Comeback → Lock',
+                        hasCrystal: false,
                         good: false,
                       },
                     ].map((row) => (
@@ -1002,13 +1025,16 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                           {row.label}
                         </span>
                         <span
-                          className={`tabular-nums shrink-0 font-bold ${
+                          className={`tabular-nums inline-flex shrink-0 items-center gap-1 font-bold ${
                             row.good
                               ? 'text-emerald-700 dark:text-emerald-300'
                               : 'text-rose-600 dark:text-rose-300'
                           }`}
                         >
-                          {row.xp} · {row.cry}
+                          <span>{row.xp} · {row.cry}</span>
+                          {'hasCrystal' in row && row.hasCrystal && (
+                            <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                          )}
                         </span>
                       </div>
                     ))}
@@ -1051,10 +1077,13 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                     <p className="text-[9px] font-bold uppercase tracking-wider text-[#0B234A]/65 dark:text-sky-200/70">
                       Payout
                     </p>
-                    <p className="tabular-nums mt-0.5 text-xs font-extrabold text-cyan-600 dark:text-cyan-300">
-                      {progression.currentLeague === 'zenith'
-                        ? `+${projectedZenithCrystals}💎`
-                        : '25+💎'}
+                    <p className="tabular-nums mt-0.5 inline-flex items-center justify-center gap-1 text-xs font-extrabold text-cyan-600 dark:text-cyan-300">
+                      <span>
+                        {progression.currentLeague === 'zenith'
+                          ? `+${projectedZenithCrystals}`
+                          : '25+'}
+                      </span>
+                      <CrystalGemIcon className="h-3 w-3 shrink-0" />
                     </p>
                   </div>
                   <div className="ios-glass-tile rounded-[16px] px-2 py-2 text-center">
@@ -1142,11 +1171,19 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                               )}
                             </div>
 
-                            <p className="tabular-nums mt-0.5 text-xs font-semibold text-[#07142B] dark:text-sky-100">
-                              {lg.maxXp >= 999999
-                                ? `${lg.minXp}+ Trophy XP`
-                                : `${lg.minXp} – ${lg.maxXp - 1} Trophy XP`}
-                              {lg.order > 0 ? ` · +${CRYSTAL_VALUES.leaguePromoBonus}💎 Bonus` : ''}
+                            <p className="tabular-nums mt-0.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-[#07142B] dark:text-sky-100">
+                              <span>
+                                {lg.maxXp >= 999999
+                                  ? `${lg.minXp}+ Trophy XP`
+                                  : `${lg.minXp} – ${lg.maxXp - 1} Trophy XP`}
+                              </span>
+                              {lg.order > 0 && (
+                                <span className="inline-flex items-center gap-1">
+                                  <span>· +{CRYSTAL_VALUES.leaguePromoBonus}</span>
+                                  <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                                  <span>Bonus</span>
+                                </span>
+                              )}
                             </p>
                             <p className="mt-1 text-[11.5px] text-[#0B234A]/80 dark:text-sky-200/80">
                               {lg.unlockSummary}
@@ -1240,20 +1277,31 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                     <p className="text-sm font-bold text-[#07142B] dark:text-white">
                       Scholar Vault Display Shelf
                     </p>
-                    <p className="mt-0.5 text-xs text-[#0B234A]/78 dark:text-sky-200/80">
-                      Own DNA Helix + Quantum Chronometer + Alchemist&apos;s Flask for a permanent <strong>+10%💎 bonus</strong>.
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[#0B234A]/78 dark:text-sky-200/80">
+                      <span>Own DNA Helix + Quantum Chronometer + Alchemist&apos;s Flask for a permanent</span>
+                      <strong className="inline-flex items-center gap-0.5">
+                        <span>+10%</span>
+                        <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                        <span>bonus</span>
+                      </strong>.
                     </p>
                   </div>
                   <span
-                    className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold ${
                       trioActive
                         ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                         : 'ios-glass-control text-[#07142B] dark:text-sky-100'
                     }`}
                   >
-                    {trioActive
-                      ? 'Trio Bonus Active (+10%💎)'
-                      : `Trio: ${(['dna_helix', 'quantum_pendulum', 'alchemist_flask'] as VaultArtifactId[]).filter((id) => progression.ownedArtifacts?.[id]).length}/3`}
+                    {trioActive ? (
+                      <>
+                        <span>Trio Bonus Active (+10%</span>
+                        <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                        <span>)</span>
+                      </>
+                    ) : (
+                      `Trio: ${(['dna_helix', 'quantum_pendulum', 'alchemist_flask'] as VaultArtifactId[]).filter((id) => progression.ownedArtifacts?.[id]).length}/3`
+                    )}
                   </span>
                 </div>
 
@@ -1620,7 +1668,7 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                   haptics.success();
                   const res = onRecalculateHistoryXp();
                   pushToast(
-                    `Synced ${res.totalXp} XP (${res.league.shortName} · ${res.totalCrystals}💎) from history!`,
+                    `Synced ${res.totalXp} XP (${res.league.shortName} · ${res.totalCrystals} Crystals) from history!`,
                   );
                 }}
                 className="ios-glass-control tactile-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-bold text-blue-700 dark:text-cyan-300"
@@ -1696,16 +1744,19 @@ export const XPArenaOverlay = memo(function XPArenaOverlay({
                   </div>
 
                   <span
-                    className={`tabular-nums shrink-0 font-bold ${
+                    className={`tabular-nums inline-flex shrink-0 items-center gap-1 font-bold ${
                       item.deltaXp < 0
                         ? 'text-rose-600 dark:text-rose-300'
                         : 'text-emerald-600 dark:text-emerald-300'
                     }`}
                   >
-                    {item.deltaXp >= 0 ? `+${item.deltaXp}` : item.deltaXp} XP
-                    {item.deltaCrystals !== 0
-                      ? ` · ${item.deltaCrystals > 0 ? `+${item.deltaCrystals}` : item.deltaCrystals}💎`
-                      : ''}
+                    <span>{item.deltaXp >= 0 ? `+${item.deltaXp}` : item.deltaXp} XP</span>
+                    {item.deltaCrystals !== 0 && (
+                      <span className="inline-flex items-center gap-0.5">
+                        <span>· {item.deltaCrystals > 0 ? `+${item.deltaCrystals}` : item.deltaCrystals}</span>
+                        <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}

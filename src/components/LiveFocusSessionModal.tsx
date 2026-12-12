@@ -16,6 +16,13 @@ import { haptics } from '../utils/haptics';
 import { isAbilityActive } from '../utils/progressionEngine';
 import { soundscapeEngine } from '../utils/soundscapes';
 import { formatDuration, getEffectiveDurationMinutes } from '../utils/timeUtils';
+import {
+  CrystalBoltIcon,
+  CrystalFlameIcon,
+  CrystalRainIcon,
+  CrystalSparkleIcon,
+  CrystalWaveIcon,
+} from './CrystalIcons';
 import { CrystalSheet } from './FluidControls';
 import { SeriesCheckButton, SeriesRing } from './SeriesSessionPrimitives';
 
@@ -35,9 +42,9 @@ interface LiveFocusSessionModalProps {
 }
 
 const SOUNDS: Array<{ id: SoundscapePresetId; label: string }> = [
-  { id: 'rain', label: '🌧️ Rain' },
-  { id: 'hum', label: '⚡ 40Hz' },
-  { id: 'ocean', label: '🌊 Ocean' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'hum', label: '40Hz' },
+  { id: 'ocean', label: 'Ocean' },
 ];
 
 export function LiveFocusSessionModal({
@@ -145,8 +152,9 @@ export function LiveFocusSessionModal({
               {SESSION_KIND_META[kind].label}
             </span>
             {seriesStreak > 0 && (
-              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                🔥 {seriesStreak} streak
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                <CrystalFlameIcon className="h-3 w-3" />
+                <span>{seriesStreak} streak</span>
               </span>
             )}
           </div>
@@ -180,7 +188,7 @@ export function LiveFocusSessionModal({
             totalSessions={Math.max(1, checklist.length)}
             centerTitle={`${String(Math.floor(mm / 60) > 0 ? Math.floor(mm / 60) + ':' : '')}${String(mm % 60).padStart(2, '0')}:${String(ss).padStart(2, '0')}`}
             centerSub={`${formatDuration(targetMins)} target`}
-            statusLine={autoLockArmed ? '🔒 Lock Armed' : 'Open Focus'}
+            statusLine={autoLockArmed ? 'Lock Armed' : 'Open Focus'}
             accentHex={visual.accentHex}
             secondaryHex="#22D3EE"
           />
@@ -246,13 +254,16 @@ export function LiveFocusSessionModal({
                       setActiveSound(s.id);
                     }
                   }}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold ${
                     activeSound === s.id
                       ? 'bg-cyan-500 text-[#04143B]'
                       : 'ios-glass-control text-[#0B234A]/80 dark:text-sky-100'
                   }`}
                 >
-                  {s.label}
+                  {s.id === 'rain' && <CrystalRainIcon className="h-3.5 w-3.5" />}
+                  {s.id === 'hum' && <CrystalBoltIcon className="h-3.5 w-3.5" />}
+                  {s.id === 'ocean' && <CrystalWaveIcon className="h-3.5 w-3.5" />}
+                  <span>{s.label}</span>
                 </button>
               ))}
               {activeSound && (
@@ -348,8 +359,10 @@ export function LiveFocusSessionModal({
       {phase === 'done' && (
         <div className="mt-4 space-y-3 text-center">
           <div className="ios-glass-hero rounded-[24px] p-5">
-            <p className="text-2xl">✨</p>
-            <h3 className="mt-1 text-base font-bold text-[#07142B] dark:text-white">
+            <div className="flex justify-center">
+              <CrystalSparkleIcon className="h-8 w-8" />
+            </div>
+            <h3 className="mt-1.5 text-base font-bold text-[#07142B] dark:text-white">
               {session.title} Completed!
             </h3>
             <p className="mt-1 text-xs text-[#0B234A]/75 dark:text-sky-200/80">

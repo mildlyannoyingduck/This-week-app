@@ -164,9 +164,10 @@ export const BottomNav = memo(function BottomNav({
           className="pointer-events-none absolute bottom-1.5 left-1.5 top-1.5 w-[calc((100%-12px)/5)] px-0.5 will-change-transform"
         >
           <div
-            className="relative flex h-full w-full flex-col items-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-b from-white/92 via-cyan-50/60 to-emerald-50/40 shadow-[inset_0_2px_0_rgba(255,255,255,1)] dark:border-cyan-300/55 dark:from-cyan-400/32 dark:via-sky-500/22 dark:to-emerald-500/18 dark:shadow-[inset_0_2px_0_rgba(224,247,254,0.52)]"
-            style={{ boxShadow: '0 8px 22px var(--studio-accent-glow)' }}
+            className="relative flex h-full w-full flex-col items-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-b from-white/95 via-cyan-50/72 to-emerald-50/48 shadow-[inset_0_2.5px_0_rgba(255,255,255,1),inset_0_-2.5px_4px_rgba(14,165,233,0.16)] dark:border-cyan-300/60 dark:from-cyan-400/38 dark:via-sky-500/26 dark:to-emerald-500/20 dark:shadow-[inset_0_2.5px_0_rgba(224,247,254,0.58),inset_0_-2.5px_4px_rgba(16,185,129,0.22)]"
+            style={{ boxShadow: '0 10px 26px var(--studio-accent-glow)' }}
           >
+            <span className="pointer-events-none absolute inset-x-1.5 top-0.5 h-1/2 rounded-full bg-gradient-to-b from-white/55 to-transparent dark:from-white/18" />
             {/* Gliding water specular highlight on every tab switch */}
             {glidePulse > 0 && (
               <span

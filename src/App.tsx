@@ -1,6 +1,9 @@
 import { ArrowLeft, Bell, Check, Sparkles, TrendingDown, TrendingUp, Undo2, X } from 'lucide-react';
 import {
+  Component,
+  ErrorInfo,
   lazy,
+  ReactNode,
   Suspense,
   TouchEvent,
   useCallback,
@@ -11,10 +14,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { BottomNav } from './components/BottomNav';
+import { BounceBackSheet } from './components/BounceBackSheet';
 import { DayView } from './components/DayView';
 import { CrystalSheet, useBodyScrollLock } from './components/FluidControls';
 import { LeagueCrest } from './components/LeagueCrest';
 import { LiquidRefractionDefs } from './components/LiquidRefractionDefs';
+import { PermissionsSheet } from './components/PermissionsSheet';
+import { SlotCheckInModal } from './components/SlotCheckInModal';
 import type { BounceBackApplyPayload } from './components/BounceBackSheet';
 import type { PendingCheckInItem } from './components/SlotCheckInModal';
 import type { SmartSlotPickerPayload } from './components/SmartSlotPickerSheet';
@@ -29,9 +35,6 @@ const AutoPlanDaySheet = lazy(() =>
 const CountdownView = lazy(() =>
   import('./components/CountdownView').then((m) => ({ default: m.CountdownView })),
 );
-const BounceBackSheet = lazy(() =>
-  import('./components/BounceBackSheet').then((m) => ({ default: m.BounceBackSheet })),
-);
 const FocusRushSheet = lazy(() =>
   import('./components/FocusRushSheet').then((m) => ({ default: m.FocusRushSheet })),
 );
@@ -44,17 +47,11 @@ const MissedView = lazy(() =>
 const PapersView = lazy(() =>
   import('./components/PapersView').then((m) => ({ default: m.PapersView })),
 );
-const PermissionsSheet = lazy(() =>
-  import('./components/PermissionsSheet').then((m) => ({ default: m.PermissionsSheet })),
-);
 const PlannerView = lazy(() =>
   import('./components/PlannerView').then((m) => ({ default: m.PlannerView })),
 );
 const ReviseLoopSheet = lazy(() =>
   import('./components/ReviseLoopSheet').then((m) => ({ default: m.ReviseLoopSheet })),
-);
-const SlotCheckInModal = lazy(() =>
-  import('./components/SlotCheckInModal').then((m) => ({ default: m.SlotCheckInModal })),
 );
 const SmartSlotPickerSheet = lazy(() =>
   import('./components/SmartSlotPickerSheet').then((m) => ({ default: m.SmartSlotPickerSheet })),
@@ -242,6 +239,51 @@ const PARTICLE_SEEDS = [
   { left: '27%', top: '34%', delay: '2.8s', dur: '12s', size: 6 },
 ];
 
+class ViewErrorBoundary extends Component<
+  { children: ReactNode; resetKey?: string; silentFallback?: boolean },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('View boundary caught error:', error, info);
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string }): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    if (this.props.silentFallback) return null;
+    return (
+      <div className="mx-auto my-8 max-w-md px-4">
+        <div className="ios-glass rounded-[28px] p-5 text-center">
+          <p className="text-sm font-bold text-[#07142B] dark:text-white">
+            Could not display this view
+          </p>
+          <p className="mt-1 text-xs text-[#0B234A]/70 dark:text-sky-200/75">
+            Tap retry to reload this panel without losing your data.
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="mt-3 inline-flex min-h-[38px] items-center justify-center rounded-full bg-blue-600 px-4 text-xs font-semibold text-white"
+          >
+            Retry View
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   const hadLocalDataAtBootRef = useRef<boolean | null>(null);
   if (hadLocalDataAtBootRef.current === null) {
@@ -384,7 +426,7 @@ export default function App() {
           const actualXp = res.next.xp - prev.xp;
           const actualCry = res.next.crystals - prev.crystals;
           const signXp = deltaXp >= 0 ? `+${actualXp > 0 ? actualXp : deltaXp}` : `${deltaXp}`;
-          const cryNote = actualCry > 0 ? ` · +${actualCry}💎` : '';
+          const cryNote = actualCry > 0 ? ` · +${actualCry} Crystals` : '';
           pendingBannerRef.current = {
             text: `${label} (${signXp} XP${cryNote})`,
             tone: deltaXp >= 0 ? 'win' : 'loss',
@@ -427,7 +469,7 @@ export default function App() {
             };
           } else if (!silentToast) {
             pendingBannerRef.current = {
-              text: `${label} (+${storedXp} XP${storedCry > 0 ? ` · +${storedCry}💎` : ''})`,
+              text: `${label} (+${storedXp} XP${storedCry > 0 ? ` · +${storedCry} Crystals` : ''})`,
               tone: 'win',
             };
           }
@@ -927,6 +969,9 @@ export default function App() {
       return;
     }
     let cancelled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) setVaultBootReady(true);
+    }, 1800);
     Promise.all([fetchNativeVaultSnapshot(), loadVaultFromIndexedDB()])
       .then(([nativeRaw, idbRaw]) => {
         if (cancelled) return;
@@ -943,16 +988,21 @@ export default function App() {
             showLeagueBanner(
               `Restored & Calculated ${summary.totalXp} XP`,
               'promo',
-              `${summary.league.name} · ${summary.totalCrystals}💎 synced from history`,
+              `${summary.league.name} · ${summary.totalCrystals} Crystals synced from history`,
             );
           }
         }
       })
+      .catch(() => {
+        // Ignore bridge/IDB read failures
+      })
       .finally(() => {
+        window.clearTimeout(timeoutId);
         if (!cancelled) setVaultBootReady(true);
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
     };
   }, [applyBundleToReactState, showLeagueBanner]);
 
@@ -1016,7 +1066,7 @@ export default function App() {
           );
         } else {
           showLeagueBanner(
-            `Zenith Monday Reset! +${res.crystalPayout}💎 Banked`,
+            `Zenith Monday Reset! +${res.crystalPayout} Crystals Banked`,
             'promo',
             `+${res.surplusXp} surplus XP converted · Active XP reset to 5,000 XP`,
           );
@@ -1139,7 +1189,7 @@ export default function App() {
       pendingBannerRef.current = {
         text: pending.length === 1 ? pending[0].label : `${pending.length} Grind Milestones Cleared!`,
         tone: 'promo',
-        subtext: `+${totalXp} XP · +${totalCry}💎 credited`,
+        subtext: `+${totalXp} XP · +${totalCry} Crystals credited`,
         haptic: 'success',
       };
       return state;
@@ -1364,11 +1414,11 @@ export default function App() {
         showLeagueBanner(
           `Restored & Synced ${summary.totalXp} XP`,
           'promo',
-          `${summary.league.name} · +${summary.totalCrystals}💎 from history`,
+          `${summary.league.name} · +${summary.totalCrystals} Crystals from history`,
         );
         return {
           ok: true,
-          message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & recalculated ${summary.totalXp} XP (${summary.league.shortName}, ${summary.totalCrystals}💎).${legacyNote}`,
+          message: `Restored ${parsed.data.slots.length} slots, ${parsed.data.tasks.length} tasks & recalculated ${summary.totalXp} XP (${summary.league.shortName}, ${summary.totalCrystals} Crystals).${legacyNote}`,
         };
       }
       return {
@@ -1393,7 +1443,7 @@ export default function App() {
     showLeagueBanner(
       `Synced History: ${summary.totalXp} XP`,
       'promo',
-      `${summary.league.name} · ${summary.totalCrystals}💎`,
+      `${summary.league.name} · ${summary.totalCrystals} Crystals`,
     );
     return summary;
   }, [showLeagueBanner]);
@@ -1576,7 +1626,7 @@ export default function App() {
               };
             } else {
               pendingBannerRef.current = {
-                text: `${label} (+${gainedXp} XP${gainedCry > 0 ? ` · +${gainedCry}💎` : ''})`,
+                text: `${label} (+${gainedXp} XP${gainedCry > 0 ? ` · +${gainedCry} Crystals` : ''})`,
                 tone: 'win',
               };
             }
@@ -2819,7 +2869,7 @@ export default function App() {
         };
       } else {
         pendingBannerRef.current = {
-          text: `Bounty Claimed (+${bounty.rewardXp} XP · +${bounty.rewardCrystals}💎)`,
+          text: `Bounty Claimed (+${bounty.rewardXp} XP · +${bounty.rewardCrystals} Crystals)`,
           tone: 'win',
           haptic: 'success',
         };
@@ -4039,7 +4089,7 @@ export default function App() {
         order: tasksRef.current.length,
         createdAtISO: getTodayISO(),
         autoBlockDefault: item.autoBlockDefault,
-        iconEmoji: '🧪',
+        iconEmoji: 'glyph:flask',
         tagline: 'Recording → Revision → Questions',
         coverMixPreset: 'full-cover',
       };
@@ -4087,7 +4137,7 @@ export default function App() {
         order: tasksRef.current.length,
         createdAtISO: liveTodayISO,
         autoBlockDefault: task.autoBlockDefault,
-        iconEmoji: '⚔️',
+        iconEmoji: 'glyph:swords',
         tagline: 'Finish remaining backlog items',
       };
       const wrapSession: TimetableSlot = {
@@ -4461,6 +4511,7 @@ export default function App() {
                   : undefined
             }
           >
+          <ViewErrorBoundary resetKey={activeTab}>
           <Suspense
             fallback={
               <div className="mx-auto max-w-6xl px-4 py-16 text-center text-xs font-semibold text-[#0B234A]/65 dark:text-sky-200/65">
@@ -4642,6 +4693,7 @@ export default function App() {
             />
           )}
           </Suspense>
+          </ViewErrorBoundary>
 
           </div>
         </main>
@@ -4652,6 +4704,7 @@ export default function App() {
           badges={navBadges}
         />
 
+        <ViewErrorBoundary silentFallback>
         <Suspense fallback={null}>
         {examCountdownOpen &&
           typeof document !== 'undefined' &&
@@ -4950,18 +5003,21 @@ export default function App() {
           />
         )}
 
-        <BounceBackSheet
-          open={bounceBackOpen}
-          todayISO={liveTodayISO}
-          slots={slots}
-          dailyLogs={dailyLogs}
-          fridayAnchor={fridayAnchor}
-          fridayOverrides={fridayOverrides}
-          progression={progression}
-          onApply={handleApplyBounceBack}
-          onClose={() => setBounceBackOpen(false)}
-        />
+        {bounceBackOpen && (
+          <BounceBackSheet
+            open={bounceBackOpen}
+            todayISO={liveTodayISO}
+            slots={slots}
+            dailyLogs={dailyLogs}
+            fridayAnchor={fridayAnchor}
+            fridayOverrides={fridayOverrides}
+            progression={progression}
+            onApply={handleApplyBounceBack}
+            onClose={() => setBounceBackOpen(false)}
+          />
+        )}
         </Suspense>
+        </ViewErrorBoundary>
 
         {undoToastLabel && undoStack.length > 0 && (
           <div className="fixed bottom-20 left-1/2 z-[65] -translate-x-1/2 px-3">

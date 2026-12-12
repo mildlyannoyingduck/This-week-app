@@ -77,7 +77,15 @@ import {
   getEffectiveDurationMinutes,
   toMinutes,
 } from '../utils/timeUtils';
-import { SubjectCrystalIcon } from './CrystalIcons';
+import {
+  CUSTOM_SERIES_GLYPH_OPTIONS,
+  CUSTOM_SESSION_GLYPH_OPTIONS,
+  CrystalBoltIcon,
+  CrystalFlameIcon,
+  CrystalLockIcon,
+  CustomGlyphIcon,
+  SubjectCrystalIcon,
+} from './CrystalIcons';
 import {
   CrystalSheet,
   LiquidAccordion,
@@ -149,7 +157,6 @@ interface UnitPlanOverlayProps {
 
 const SESSION_DURATION_QUICK = [30, 45, 60, 90, 120, 180, 240, 300];
 const SPEED_OPTIONS: Array<1 | 1.25 | 1.5 | 2> = [1, 1.25, 1.5, 2];
-const SERIES_EMOJI_CHOICES = ['🎯', '🧪', '🧬', '⚡', '📘', '🔥', '🧠', '🏆', '📚', '🔬'];
 const SERIES_COLOR_SWATCHES = ['#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EC4899', '#14B8A6'];
 
 const SUBJECT_STAGE_THEME: Record<
@@ -1253,8 +1260,9 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                     {computed.momentum.rarity}
                   </span>
                   {computed.momentum.streakCount > 0 && (
-                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                      🔥 {computed.momentum.streakCount} streak
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      <CrystalFlameIcon className="h-3 w-3 shrink-0" />
+                      <span>{computed.momentum.streakCount} streak</span>
                     </span>
                   )}
                   {computed.momentum.tMinusLabel && (
@@ -1285,9 +1293,13 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                       setEmojiPickerOpen((v) => !v);
                     }}
                     title="Change Series Icon"
-                    className="ios-glass-control flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-lg transition-transform active:scale-90"
+                    className="ios-glass-control flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl transition-transform active:scale-90"
                   >
-                    {task.iconEmoji ?? '🎯'}
+                    <CustomGlyphIcon
+                      glyph={task.iconEmoji ?? 'glyph:target'}
+                      fallbackKind="study"
+                      className="h-5 w-5"
+                    />
                   </button>
                   <h1 className="heading-balance font-brand text-xl font-bold tracking-tight text-[#07142B] dark:text-white sm:text-2xl">
                     {task.title}
@@ -1296,18 +1308,21 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
 
                 {emojiPickerOpen && (
                   <div className="mt-2 inline-flex flex-wrap items-center gap-1 rounded-2xl border border-white/40 bg-white/60 p-1.5 dark:border-sky-300/20 dark:bg-sky-950/75">
-                    {SERIES_EMOJI_CHOICES.map((emo) => (
+                    {CUSTOM_SERIES_GLYPH_OPTIONS.map((opt) => (
                       <button
-                        key={emo}
+                        key={opt.id}
                         type="button"
+                        title={opt.label}
                         onClick={() => {
                           haptics.tick();
-                          onUpdateTask({ ...task, iconEmoji: emo });
+                          onUpdateTask({ ...task, iconEmoji: opt.id });
                           setEmojiPickerOpen(false);
                         }}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl text-base hover:bg-blue-500/15"
+                        className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors hover:bg-blue-500/15 ${
+                          task.iconEmoji === opt.id ? 'bg-blue-500/20 ring-1 ring-blue-500/60' : ''
+                        }`}
                       >
-                        {emo}
+                        <CustomGlyphIcon glyph={opt.id} fallbackKind="study" className="h-4.5 w-4.5" />
                       </button>
                     ))}
                   </div>
@@ -1424,9 +1439,10 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                               haptics.tap();
                               setCatchUpPreviewOpen((v) => !v);
                             }}
-                            className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-200"
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-200"
                           >
-                            ⚡ Catch-Up Mode
+                            <CrystalBoltIcon className="h-3 w-3 shrink-0" />
+                            <span>Catch-Up Mode</span>
                           </button>
                         )}
                       {onOpenFocusRush && task.status === 'active' && (
@@ -1693,8 +1709,12 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                           className="min-w-0 flex-1 text-left"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm leading-none" aria-hidden="true">
-                              {getSessionIconGlyph(slot, studio)}
+                            <span className="inline-flex items-center" aria-hidden="true">
+                              <CustomGlyphIcon
+                                glyph={getSessionIconGlyph(slot, studio)}
+                                fallbackKind={resolveSlotSessionKind(slot)}
+                                className="h-4 w-4"
+                              />
                             </span>
                             <p
                               className={`truncate text-sm font-bold text-[#07142B] dark:text-white ${
@@ -1855,8 +1875,9 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                     <LiquidAccordion open={isSelected}>
                       <div className="space-y-3 border-t border-white/35 px-4 pb-4 pt-3 pl-5 dark:border-sky-300/15">
                         {isLockedByPrereq && (
-                          <div className="rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
-                            🔒 Prerequisite: Complete {blockers.map((b) => b.title).join(', ')} first for best flow.
+                          <div className="flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                            <CrystalLockIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>Prerequisite: Complete {blockers.map((b) => b.title).join(', ')} first for best flow.</span>
                           </div>
                         )}
 
@@ -2065,20 +2086,25 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                                   dependsOn: hasDep ? undefined : [prevId],
                                 });
                               }}
-                              className={`rounded-full px-3 py-1 font-semibold ${
+                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold ${
                                 (slot.dependsOn?.length ?? 0) > 0
                                   ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
                                   : 'ios-glass-control text-[#0B234A]/75 dark:text-sky-200/80'
                               }`}
                             >
-                              {(slot.dependsOn?.length ?? 0) > 0
-                                ? `🔒 Depends on S${idx}`
-                                : `+ Require S${idx} First`}
+                              {(slot.dependsOn?.length ?? 0) > 0 ? (
+                                <>
+                                  <CrystalLockIcon className="h-3 w-3 shrink-0" />
+                                  <span>Depends on S{idx}</span>
+                                </>
+                              ) : (
+                                `+ Require S${idx} First`
+                              )}
                             </button>
                           )}
 
-                          <div className="flex items-center gap-1">
-                            {['📖', '🎥', '🔄', '✏️', '🧪', '⚡'].map((ic) => (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {CUSTOM_SESSION_GLYPH_OPTIONS.filter(Boolean).map((ic) => (
                               <button
                                 key={ic}
                                 type="button"
@@ -2088,13 +2114,13 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                                     iconOverride: slot.iconOverride === ic ? undefined : ic,
                                   })
                                 }
-                                className={`flex h-7 w-7 items-center justify-center rounded-full text-xs ${
+                                className={`flex h-7 w-7 items-center justify-center rounded-full ${
                                   slot.iconOverride === ic
                                     ? 'bg-blue-600/25 ring-1 ring-blue-500'
-                                    : 'opacity-70 hover:opacity-100'
+                                    : 'opacity-75 hover:opacity-100'
                                 }`}
                               >
-                                {ic}
+                                <CustomGlyphIcon glyph={ic} fallbackKind="study" className="h-4 w-4" />
                               </button>
                             ))}
                             {SERIES_COLOR_SWATCHES.slice(0, 4).map((hex) => (
@@ -2637,9 +2663,9 @@ export const UnitPlanOverlay = memo(function UnitPlanOverlay({
                         }
                         className="ios-glass-control min-h-[36px] flex-1 rounded-full px-3 text-xs font-semibold"
                       >
-                        <option value="circle">Circle ✓</option>
+                        <option value="circle">Circle</option>
                         <option value="square">Square</option>
-                        <option value="star">Star ★</option>
+                        <option value="star">Star</option>
                         <option value="habit-ring">Habit Ring</option>
                       </select>
                       <select

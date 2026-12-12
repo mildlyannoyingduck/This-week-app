@@ -92,8 +92,8 @@ export const LeagueCrest = memo(function LeagueCrest({
   className = '',
 }: LeagueCrestProps) {
   const uid = useId().replace(/:/g, '');
-  const px = SIZE_PX[size];
-  const aura = LEAGUE_AURA_STYLE[league];
+  const px = SIZE_PX[size] ?? SIZE_PX.md;
+  const aura = LEAGUE_AURA_STYLE[league] ?? LEAGUE_AURA_STYLE.bronze;
   const roman = division === 1 ? 'I' : division === 2 ? 'II' : 'III';
 
   return (

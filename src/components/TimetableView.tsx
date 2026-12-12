@@ -99,7 +99,15 @@ import {
   getSessionIntervalWindow,
   toMinutes,
 } from '../utils/timeUtils';
-import { CrystalWandIcon } from './CrystalIcons';
+import {
+  CrystalCommuteIcon,
+  CrystalGemIcon,
+  CrystalGhostIcon,
+  CrystalLockIcon,
+  CrystalSwordIcon,
+  CrystalWandIcon,
+  CustomGlyphIcon,
+} from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
@@ -1925,7 +1933,7 @@ export const TimetableView = memo(function TimetableView({
                                   <p className="tabular-nums mt-0.5 truncate text-[9.5px] opacity-80">
                                     {slot.startTime}–{slot.endTime}
                                     {getSessionIntervalWindow(slot) ? ' · Brk' : ''}
-                                    {isSlotDone ? ' · ✓' : ''}
+                                    {isSlotDone ? ' · Done' : ''}
                                   </p>
                                 )}
                               </div>
@@ -2147,8 +2155,9 @@ export const TimetableView = memo(function TimetableView({
                             }}
                             className="absolute left-1 right-1 z-[5] overflow-hidden rounded-[16px] border border-dashed border-amber-500/55 bg-amber-500/8 px-2 py-1 text-left opacity-80 transition-opacity hover:opacity-100 dark:border-amber-300/45 dark:bg-amber-400/10"
                           >
-                            <p className="truncate text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
-                              👻 Ghost · {g.session.title}
+                            <p className="flex items-center gap-1 truncate text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
+                              <CrystalGhostIcon className="h-3 w-3 shrink-0" />
+                              <span className="truncate">Ghost · {g.session.title}</span>
                             </p>
                             <p className="tabular-nums truncate text-[8.5px] font-medium text-amber-700/80 dark:text-amber-200/75">
                               Before {formatShortDateISO(g.task.deadlineISO!)} · Tap to schedule
@@ -2186,17 +2195,21 @@ export const TimetableView = memo(function TimetableView({
                                 : 'truncate';
 
                           // Ordered badges capped at 2 + overflow
-                          const gridBadges: string[] = [];
+                          const gridBadges: Array<{
+                            id: string;
+                            label?: string;
+                            icon?: 'lock' | 'sword' | 'commute';
+                          }> = [];
                           const rk = resolveSlotSessionKind(slot);
                           if (rk === 'recording' && slot.playbackSpeed && slot.playbackSpeed !== 1) {
-                            gridBadges.push(`${slot.playbackSpeed}×`);
+                            gridBadges.push({ id: 'speed', label: `${slot.playbackSpeed}×` });
                           }
                           if ((studio?.showAutoLockBadge ?? true) && slot.autoBlock && !school) {
-                            gridBadges.push('🔒');
+                            gridBadges.push({ id: 'lock', icon: 'lock' });
                           }
-                          if (slot.isRescueSlot) gridBadges.push('⚔️');
-                          if (slot.rescheduleLocked) gridBadges.push('2nd');
-                          if (slot.mode === 'physical' && !school) gridBadges.push('🚗');
+                          if (slot.isRescueSlot) gridBadges.push({ id: 'rescue', icon: 'sword' });
+                          if (slot.rescheduleLocked) gridBadges.push({ id: '2nd', label: '2nd' });
+                          if (slot.mode === 'physical' && !school) gridBadges.push({ id: 'commute', icon: 'commute' });
                           const visibleGridBadges = gridBadges.slice(0, 2);
                           const extraGridBadges = Math.max(0, gridBadges.length - 2);
 
@@ -2244,8 +2257,12 @@ export const TimetableView = memo(function TimetableView({
                                     school ? subj.text : ''
                                   } ${isSlotDone ? 'line-through decoration-1 opacity-85' : ''}`}
                                 >
-                                  <span className="mr-1 text-[10px]" aria-hidden="true">
-                                    {school ? '🏫' : kindGlyph}
+                                  <span className="mr-1 inline-flex align-text-bottom" aria-hidden="true">
+                                    <CustomGlyphIcon
+                                      glyph={school ? 'school' : kindGlyph}
+                                      fallbackKind={school ? 'school' : rk}
+                                      className="h-3.5 w-3.5"
+                                    />
                                   </span>
                                   {slot.title}
                                 </p>
@@ -2258,10 +2275,18 @@ export const TimetableView = memo(function TimetableView({
                                   )}
                                   {visibleGridBadges.map((bg) => (
                                     <span
-                                      key={bg}
-                                      className="rounded-full bg-white/45 px-1 text-[8px] font-bold text-[#07142B] dark:bg-sky-950/60 dark:text-sky-100"
+                                      key={bg.id}
+                                      className="inline-flex items-center justify-center rounded-full bg-white/45 px-1 py-0.5 text-[8px] font-bold text-[#07142B] dark:bg-sky-950/60 dark:text-sky-100"
                                     >
-                                      {bg}
+                                      {bg.icon === 'lock' ? (
+                                        <CrystalLockIcon className="h-2.5 w-2.5" />
+                                      ) : bg.icon === 'sword' ? (
+                                        <CrystalSwordIcon className="h-2.5 w-2.5" />
+                                      ) : bg.icon === 'commute' ? (
+                                        <CrystalCommuteIcon className="h-2.5 w-2.5" />
+                                      ) : (
+                                        bg.label
+                                      )}
                                     </span>
                                   ))}
                                   {extraGridBadges > 0 && (
@@ -2308,10 +2333,10 @@ export const TimetableView = memo(function TimetableView({
                                   <p className="tabular-nums mt-0.5 truncate text-[10px] opacity-75">
                                     {slot.startTime}–{slot.endTime}
                                     {iv && (studio?.showBreakIntervals ?? true)
-                                      ? ` · ☕${formatDuration(iv.durationMins)}`
+                                      ? ` · Brk ${formatDuration(iv.durationMins)}`
                                       : ''}
                                     {(slot.checklist?.length ?? 0) > 0
-                                      ? ` · ✓${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length}`
+                                      ? ` · ${slot.checklist!.filter((c) => c.done).length}/${slot.checklist!.length} done`
                                       : ''}
                                   </p>
                                 );
@@ -2682,7 +2707,7 @@ export const TimetableView = memo(function TimetableView({
               <Check className="h-4 w-4 stroke-[2.5]" />
               <span>
                 {isSlotDone
-                  ? `Completed ✓ (${formatShortDateISO(targetDateISO)})`
+                  ? `Completed (${formatShortDateISO(targetDateISO)})`
                   : `Mark Complete (+${previewReward.xp} XP · ${formatShortDateISO(targetDateISO)})`}
               </span>
             </button>
@@ -3216,8 +3241,10 @@ export const TimetableView = memo(function TimetableView({
 
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
-                          Prep Checkboxes (+{XP_VALUES.checklistSubItem} XP · +{CRYSTAL_VALUES.checklistSubItem}💎 each)
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#0B234A]/70 dark:text-sky-200/75">
+                          <span>Prep Checkboxes (+{XP_VALUES.checklistSubItem} XP · +{CRYSTAL_VALUES.checklistSubItem}</span>
+                          <CrystalGemIcon className="h-3 w-3 shrink-0" />
+                          <span>each)</span>
                         </span>
                         {slotChecklist.some((c) => c.done) && (
                           <button
@@ -3859,8 +3886,9 @@ export const TimetableView = memo(function TimetableView({
               · {formatDuration(previewNetDuration)}
               {activeIntervalWindow ? ` (${formatDuration(activeIntervalWindow.durationMins)} break)` : ''}
             </span>
-            <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-300">
-              +{previewReward.xp} XP · +{previewReward.cry}💎
+            <span className="tabular-nums inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+              <span>+{previewReward.xp} XP · +{previewReward.cry}</span>
+              <CrystalGemIcon className="h-3.5 w-3.5 shrink-0" />
             </span>
           </div>
         )}
@@ -4210,7 +4238,11 @@ export const TimetableView = memo(function TimetableView({
                         className="inline-block h-2.5 w-1 rounded-full"
                         style={{ backgroundColor: subj.accentHex }}
                       />
-                      <span aria-hidden="true">{school ? '🏫' : getSessionIconGlyph(peekSlot, studio)}</span>
+                      <CustomGlyphIcon
+                        glyph={school ? 'school' : getSessionIconGlyph(peekSlot, studio)}
+                        fallbackKind={school ? 'school' : resolveSlotSessionKind(peekSlot)}
+                        className="h-4 w-4 shrink-0"
+                      />
                       <span className={`font-bold ${subj.text}`}>{subj.name}</span>
                       <span aria-hidden="true" className="opacity-45">·</span>
                       <span className="tabular-nums">
@@ -4337,7 +4369,7 @@ export const TimetableView = memo(function TimetableView({
                                     closePeekImmediate();
                                     onOpenPlannerForTask?.(linkedTask.id);
                                   }}
-                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold transition-transform active:scale-95 ${
+                                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold transition-transform active:scale-95 ${
                                     isCurr
                                       ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
                                       : isPeerDone
@@ -4345,7 +4377,8 @@ export const TimetableView = memo(function TimetableView({
                                         : 'ios-glass-control opacity-75'
                                   }`}
                                 >
-                                  {isPeerDone ? '✓' : ''}S{peerOrd}
+                                  {isPeerDone && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                                  <span>S{peerOrd}</span>
                                 </button>
                               );
                             })}

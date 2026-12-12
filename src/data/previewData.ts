@@ -147,14 +147,14 @@ export function getSlotVisualMeta(
   slot: Pick<TimetableSlot, 'subject' | 'isSchool' | 'classPresetId'>,
 ) {
   if (isSchoolSlot(slot)) return SCHOOL_VISUAL_META;
-  return SUBJECT_META[slot.subject];
+  return SUBJECT_META[slot.subject] ?? SUBJECT_META.other;
 }
 
 export function getSlotGlassClass(
   slot: Pick<TimetableSlot, 'subject' | 'isSchool' | 'classPresetId'>,
 ): string {
   if (isSchoolSlot(slot)) return SCHOOL_VISUAL_META.glassCard;
-  return GLASS_SUBJECT_BLOCK[slot.subject];
+  return GLASS_SUBJECT_BLOCK[slot.subject] ?? GLASS_SUBJECT_BLOCK.other;
 }
 
 export function getSlotCheckStyle(
@@ -254,12 +254,12 @@ export const SESSION_KIND_META: Record<
 };
 
 export const DEFAULT_KIND_ICONS: Record<SessionKind, string> = {
-  live: '🏫',
-  recording: '🎥',
-  discussion: '🗣️',
-  study: '📖',
-  revision: '🔁',
-  questions: '✏️',
+  live: 'kind:live',
+  recording: 'kind:recording',
+  discussion: 'kind:discussion',
+  study: 'kind:study',
+  revision: 'kind:revision',
+  questions: 'kind:questions',
 };
 
 export function resolveSlotSessionKind(

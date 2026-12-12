@@ -27,6 +27,7 @@ import {
   suggestLeastSelfStudyFocus,
 } from '../utils/schedulerEngine';
 import { formatDuration } from '../utils/timeUtils';
+import { CrystalGemIcon } from './CrystalIcons';
 import { CrystalSheet } from './FluidControls';
 
 interface WeeklyFocusSuggestSheetProps {
@@ -244,8 +245,9 @@ export const WeeklyFocusSuggestSheet = memo(function WeeklyFocusSuggestSheet({
               <p className="text-[11px] font-semibold text-[#0B234A]/75 dark:text-sky-200/80">
                 Session Length
               </p>
-              <span className="tabular-nums text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                +{estXp} XP · +{estCry}💎
+              <span className="tabular-nums inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                <span>+{estXp} XP · +{estCry}</span>
+                <CrystalGemIcon className="h-3 w-3" />
               </span>
             </div>
             <div className="ios-glass-control mt-1.5 grid grid-cols-6 gap-1 rounded-full p-1">

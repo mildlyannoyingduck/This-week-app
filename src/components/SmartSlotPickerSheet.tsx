@@ -45,6 +45,7 @@ import {
   suggestSlotsForTask,
 } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getDurationMinutes, toMinutes } from '../utils/timeUtils';
+import { CrystalCheckIcon, CrystalOwlIcon, CrystalWarningIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 import { PreflightBanner } from './SeriesSessionPrimitives';
@@ -585,11 +586,11 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
             <div className="flex flex-wrap gap-1">
               {(
                 [
-                  { id: 'any', label: 'Any' },
-                  { id: 'morning', label: 'Morning' },
-                  { id: 'afternoon', label: 'Afternoon' },
-                  { id: 'night', label: 'Night' },
-                  { id: 'late-night', label: '🦉 Late' },
+                  { id: 'any', label: 'Any', lateOwl: false },
+                  { id: 'morning', label: 'Morning', lateOwl: false },
+                  { id: 'afternoon', label: 'Afternoon', lateOwl: false },
+                  { id: 'night', label: 'Night', lateOwl: false },
+                  { id: 'late-night', label: 'Late', lateOwl: true },
                 ] as const
               ).map((pref) => (
                 <button
@@ -600,13 +601,14 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                     setTimePref(pref.id);
                     setPickedIdx(0);
                   }}
-                  className={`min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold ${
+                  className={`inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold ${
                     timePref === pref.id
                       ? 'bg-cyan-500/25 text-blue-800 ring-1 ring-blue-500/50 dark:text-cyan-200 dark:ring-cyan-300/60'
                       : 'ios-glass-control text-[#0B234A]/75 dark:text-sky-200/75'
                   }`}
                 >
-                  {pref.label}
+                  {pref.lateOwl && <CrystalOwlIcon className="h-3.5 w-3.5 shrink-0" />}
+                  <span>{pref.label}</span>
                 </button>
               ))}
             </div>
@@ -990,13 +992,21 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                   <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1">
                     {suggestions.slice(0, 4).map((sug, idx) => {
                       const isSelected = idx === pickedIdx;
-                      const fitBadge =
+                      const fitState: 'best' | 'deadline-ok' | 'tight' | 'clean' =
                         idx === 0
-                          ? 'Best fit'
+                          ? 'best'
                           : sug.deadlineFit === 'before-deadline'
-                            ? 'Fits deadline ✅'
+                            ? 'deadline-ok'
                             : sug.deadlineFit === 'after-deadline'
-                              ? 'Tight ⚠️'
+                              ? 'tight'
+                              : 'clean';
+                      const fitLabel =
+                        fitState === 'best'
+                          ? 'Best fit'
+                          : fitState === 'deadline-ok'
+                            ? 'Fits deadline'
+                            : fitState === 'tight'
+                              ? 'Tight'
                               : 'Clean gap';
                       return (
                         <button
@@ -1017,15 +1027,17 @@ export const SmartSlotPickerSheet = memo(function SmartSlotPickerSheet({
                               {sug.day} · {sug.dateISO ? formatShortDateISO(sug.dateISO) : 'This week'}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
-                                fitBadge.includes('⚠️')
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                                fitState === 'tight'
                                   ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
                                   : isSelected
                                     ? 'bg-blue-600 text-white dark:bg-cyan-400 dark:text-[#04143B]'
                                     : 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
                               }`}
                             >
-                              {fitBadge}
+                              {fitState === 'deadline-ok' && <CrystalCheckIcon className="h-3 w-3 shrink-0" />}
+                              {fitState === 'tight' && <CrystalWarningIcon className="h-3 w-3 shrink-0" />}
+                              <span>{fitLabel}</span>
                             </span>
                           </div>
                           <p className="tabular-nums mt-1.5 text-base font-extrabold text-blue-700 dark:text-cyan-200">

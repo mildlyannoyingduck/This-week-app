@@ -50,6 +50,11 @@ import {
   getEffectiveDurationMinutes,
   getSessionIntervalWindow,
 } from '../utils/timeUtils';
+import {
+  CUSTOM_SESSION_GLYPH_OPTIONS,
+  CrystalGemIcon,
+  CustomGlyphIcon,
+} from './CrystalIcons';
 import { CrystalSheet, LiquidSwitch } from './FluidControls';
 import { GlassTimePicker } from './GlassTimePicker';
 
@@ -80,7 +85,7 @@ const TASK_KIND_OPTIONS: { id: RegularSlotKind; label: string }[] = [
 ];
 
 const PLAYBACK_SPEEDS: Array<1 | 1.25 | 1.5 | 2> = [1, 1.25, 1.5, 2];
-const SESSION_ICON_CHOICES = ['', '📖', '🎥', '🗣️', '🔁', '✏️', '🧪', '⚡', '🎯', '🧠'];
+const SESSION_ICON_CHOICES = CUSTOM_SESSION_GLYPH_OPTIONS;
 const SESSION_COLOR_SWATCHES = ['', '#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EC4899'];
 
 export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
@@ -463,8 +468,15 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                 {draftIntervalWindow ? ` (${formatDuration(draftIntervalWindow.durationMins)} break)` : ''}
               </p>
             )}
-            <h2 className="mt-1 truncate text-lg font-bold text-[#07142B] dark:text-white">
-              {iconOverrideDraft ? `${iconOverrideDraft} ` : ''}{titleDraft || slot.title}
+            <h2 className="mt-1 flex items-center gap-1.5 truncate text-lg font-bold text-[#07142B] dark:text-white">
+              {iconOverrideDraft && (
+                <CustomGlyphIcon
+                  glyph={iconOverrideDraft}
+                  fallbackKind={sessionKindDraft}
+                  className="h-4.5 w-4.5 shrink-0"
+                />
+              )}
+              <span className="truncate">{titleDraft || slot.title}</span>
             </h2>
             {linkedSeries && (
               <p className="mt-0.5 truncate text-[11px] font-semibold text-blue-700 dark:text-cyan-300">
@@ -500,8 +512,8 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
             <span>
               {isCompleted
                 ? isQueued
-                  ? 'Completed ✓'
-                  : `Completed ✓ (${formatShortDateISO(dateISO)})`
+                  ? 'Completed'
+                  : `Completed (${formatShortDateISO(dateISO)})`
                 : `Mark Complete (+${xpReward} XP)`}
             </span>
           </button>
@@ -559,10 +571,16 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
               <h3 className="text-xs font-bold text-[#07142B] dark:text-white">
                 Session Checkboxes
               </h3>
-              <p className="tabular-nums text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
-                {checklist.length === 0
-                  ? `+${XP_VALUES.checklistSubItem} XP · +${CRYSTAL_VALUES.checklistSubItem}💎 per check`
-                  : `${doneCount}/${checklist.length} done · +${XP_VALUES.checklistSubItem} XP each`}
+              <p className="tabular-nums inline-flex items-center gap-1 text-[11px] text-[#0B234A]/70 dark:text-sky-200/75">
+                {checklist.length === 0 ? (
+                  <>
+                    <span>+{XP_VALUES.checklistSubItem} XP · +{CRYSTAL_VALUES.checklistSubItem}</span>
+                    <CrystalGemIcon className="h-3 w-3" />
+                    <span>per check</span>
+                  </>
+                ) : (
+                  `${doneCount}/${checklist.length} done · +${XP_VALUES.checklistSubItem} XP each`
+                )}
               </p>
             </div>
             {doneCount > 0 && (
@@ -846,13 +864,21 @@ export const RegularSlotDetailSheet = memo(function RegularSlotDetailSheet({
                         haptics.tick();
                         setIconOverrideDraft(glyph);
                       }}
-                      className={`inline-flex h-8 min-w-[34px] items-center justify-center rounded-full px-2 text-xs font-semibold ${
+                      className={`inline-flex h-8 min-w-[36px] items-center justify-center rounded-full px-2 text-xs font-semibold ${
                         iconOverrideDraft === glyph
-                          ? 'bg-blue-600 text-white'
-                          : 'ios-glass-tile'
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'ios-glass-tile text-[#07142B] dark:text-sky-100'
                       }`}
                     >
-                      {glyph || 'Auto'}
+                      {glyph ? (
+                        <CustomGlyphIcon
+                          glyph={glyph}
+                          fallbackKind={sessionKindDraft}
+                          className="h-4 w-4"
+                        />
+                      ) : (
+                        'Auto'
+                      )}
                     </button>
                   ))}
                 </div>

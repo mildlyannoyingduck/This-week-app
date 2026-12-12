@@ -38,6 +38,8 @@ import {
   RING_SKINS,
   SUBJECT_PALETTES,
 } from '../utils/progressionEngine';
+import { DEFAULT_KIND_ICONS } from '../data/previewData';
+import { CUSTOM_KIND_PRESETS, CustomGlyphIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { LeagueCrest } from './LeagueCrest';
 import { VaultObjectArt } from './VaultObjectArt';
@@ -900,36 +902,42 @@ export const AppearanceSheet = memo(function AppearanceSheet({
               <div className="mt-1.5 grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { kind: 'live', label: 'Live', def: '🏫' },
-                    { kind: 'recording', label: 'Rec', def: '🎥' },
-                    { kind: 'discussion', label: 'Discuss', def: '🗣️' },
-                    { kind: 'study', label: 'Study', def: '📖' },
-                    { kind: 'revision', label: 'Revise', def: '🔁' },
-                    { kind: 'questions', label: 'Qs', def: '✏️' },
+                    { kind: 'live', label: 'Live', def: DEFAULT_KIND_ICONS.live },
+                    { kind: 'recording', label: 'Rec', def: DEFAULT_KIND_ICONS.recording },
+                    { kind: 'discussion', label: 'Discuss', def: DEFAULT_KIND_ICONS.discussion },
+                    { kind: 'study', label: 'Study', def: DEFAULT_KIND_ICONS.study },
+                    { kind: 'revision', label: 'Revise', def: DEFAULT_KIND_ICONS.revision },
+                    { kind: 'questions', label: 'Qs', def: DEFAULT_KIND_ICONS.questions },
                   ] as const
-                ).map((item) => (
-                  <label
-                    key={item.kind}
-                    className="ios-glass-tile flex items-center justify-between gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-semibold"
-                  >
-                    <span>{item.label}</span>
-                    <input
-                      type="text"
-                      maxLength={4}
-                      value={studio.kindIcons?.[item.kind] ?? item.def}
-                      onChange={(e) =>
+                ).map((item) => {
+                  const cur = studio.kindIcons?.[item.kind] ?? item.def;
+                  return (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      onClick={() => {
+                        haptics.tick();
+                        const idx = CUSTOM_KIND_PRESETS.findIndex((p) => p.id === cur);
+                        const nextPreset = CUSTOM_KIND_PRESETS[(idx + 1) % CUSTOM_KIND_PRESETS.length];
                         onChangeStudio({
                           ...studio,
                           kindIcons: {
                             ...(studio.kindIcons ?? {}),
-                            [item.kind]: e.target.value,
+                            [item.kind]: nextPreset.id,
                           },
-                        })
-                      }
-                      className="w-8 bg-transparent text-center text-sm focus:outline-none"
-                    />
-                  </label>
-                ))}
+                        });
+                      }}
+                      className="ios-glass-tile tactile-press flex items-center justify-between gap-1.5 rounded-full px-2.5 py-1.5 text-[10.5px] font-semibold"
+                    >
+                      <span>{item.label}</span>
+                      <CustomGlyphIcon
+                        glyph={cur}
+                        fallbackKind={item.kind}
+                        className="h-4.5 w-4.5"
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

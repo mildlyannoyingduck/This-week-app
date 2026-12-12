@@ -42,6 +42,7 @@ import { haptics } from '../utils/haptics';
 import { computeMissedItemReward } from '../utils/progressionEngine';
 import { suggestMultiSessionPlan } from '../utils/schedulerEngine';
 import { formatDuration, formatTime12h, getEffectiveDurationMinutes } from '../utils/timeUtils';
+import { CrystalGemIcon } from './CrystalIcons';
 import { CrystalSheet, LiquidSegmentedControl, LiquidSwitch } from './FluidControls';
 import { SmartSlotPickerPayload } from './SmartSlotPickerSheet';
 
@@ -809,7 +810,8 @@ export const MissedView = memo(function MissedView({
                                 key={entry.slot.id}
                                 className="tabular-nums inline-flex items-center gap-1 rounded-full bg-emerald-500/18 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
                               >
-                                ✓ {shortDay}
+                                <Check className="h-3 w-3 stroke-[2.75]" />
+                                <span>{shortDay}</span>
                               </span>
                             );
                           }
@@ -1056,8 +1058,9 @@ export const MissedView = memo(function MissedView({
             </div>
 
             <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="tabular-nums text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                +{draftReward.xp} XP · +{draftReward.cry}💎{' '}
+              <span className="tabular-nums inline-flex flex-wrap items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <span>+{draftReward.xp} XP · +{draftReward.cry}</span>
+                <CrystalGemIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-normal text-[#0B234A]/65 dark:text-sky-200/70">
                   ({draftCategory === 'homework' ? 'Active Study' : 'Recording Catch-Up'})
                 </span>
@@ -1385,13 +1388,18 @@ export const MissedView = memo(function MissedView({
                                       : 'text-blue-700 dark:text-cyan-300'
                               }`}
                             >
-                              {isDone
-                                ? `✓ Completed (${formatDuration(entry.loggedMins)})`
-                                : isPartial
-                                  ? `↺ Split / Partial (${formatDuration(entry.loggedMins)} logged)`
-                                  : isOverdue
-                                    ? '! Overdue on Timetable'
-                                    : 'Scheduled on Timetable'}
+                              {isDone ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <Check className="h-3 w-3 stroke-[2.75]" />
+                                  <span>Completed ({formatDuration(entry.loggedMins)})</span>
+                                </span>
+                              ) : isPartial ? (
+                                `Split / Partial (${formatDuration(entry.loggedMins)} logged)`
+                              ) : isOverdue ? (
+                                'Overdue on Timetable'
+                              ) : (
+                                'Scheduled on Timetable'
+                              )}
                             </p>
                           </div>
                           <div className="flex items-center gap-1">
